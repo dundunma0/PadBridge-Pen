@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 from padbridge_app import __version__
 from build_installer import compile_installer, compiler_path
+from build_gpu_capture import build as build_gpu_capture
 
 # An Anaconda-based virtual environment can expose its older ICU before the
 # Windows copy Qt was built against, breaking the PySide6 import below.
@@ -68,6 +69,12 @@ def build():
                     '--distpath', str(output), '--workpath', str(work),
                     '--specpath', str(work), str(ROOT / 'app.py')], check=True, cwd=ROOT)
     bundle = output / 'PadBridge'
+    gpu_exe, gpu_dlls = build_gpu_capture()
+    gpu_dir = bundle / 'gpu'
+    gpu_dir.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(gpu_exe, gpu_dir / gpu_exe.name)
+    for dll in gpu_dlls:
+        shutil.copy2(dll, gpu_dir / dll.name)
     shutil.copy2(icon, bundle / 'PadBridge.ico')
     shutil.copy2(ROOT / 'LICENSE', bundle / 'LICENSE')
     (bundle / 'docs/releases').mkdir(parents=True, exist_ok=True)

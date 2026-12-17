@@ -183,17 +183,29 @@ def graphics_output(outputs, name):
     return matches[0]
 
 
+def graphics_output_groups(dxcam):
+    devices, outputs = [], []
+    for adapter in dxcam.enum_dxgi_adapters():
+        device = dxcam.Device(adapter)
+        devices.append(device)
+        outputs.append([dxcam.Output(pointer) for pointer in device.enum_outputs()])
+    return devices, outputs
+
+
+def graphics_output_index(name):
+    """DXGI (adapter, output) for a Win32 display name, for the native helper."""
+    import dxcam
+    _, outputs = graphics_output_groups(dxcam)
+    return graphics_output(outputs, name)
+
+
 def create_graphics_camera(dxcam, name):
     # DXcam 0.3.0's global factory enumerates only at import. A disconnected
     # virtual monitor is withdrawn and recreated with a new identity; reusing
     # that factory then silently forces the much slower GDI fallback. Build a
     # camera from fresh DXGI objects for each capture session instead. This
     # adapter is version-pinned and never changes another camera's resources.
-    devices, outputs = [], []
-    for adapter in dxcam.enum_dxgi_adapters():
-        device = dxcam.Device(adapter)
-        devices.append(device)
-        outputs.append([dxcam.Output(pointer) for pointer in device.enum_outputs()])
+    devices, outputs = graphics_output_groups(dxcam)
     device, output = graphics_output(outputs, name)
     return dxcam.DXCamera(device=devices[device], output=outputs[device][output], region=None,
                          output_color='BGRA', backend='winrt', processor_backend='numpy',

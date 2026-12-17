@@ -14,7 +14,7 @@ import uuid
 from odx11 import protocol, usbmux
 from .. import network
 from ..video import VideoOptions, mirror_size
-from . import desktop, encoding, pen as pen_input, storage, transport, virtual_display
+from . import desktop, encoding, gpu, pen as pen_input, storage, transport, virtual_display
 from .input import Injector
 from .receiver_layout import LayoutHistory
 from .stream_sender import StreamSender
@@ -145,6 +145,8 @@ def stream(sock, stopped, target, video, publish, virtual=None, layout_history=N
     reader.start()
     sender = StreamSender(sock, stopped)
     encoder = capture = capture_reader = injector = None
+    gpu_stream = None
+    gpu_failed = False
     source = signature = None
     next_frame = next_check = next_ping = 0.0
     first_frame = None
@@ -177,8 +179,11 @@ def stream(sock, stopped, target, video, publish, virtual=None, layout_history=N
                     next_check = 0
                 elif kind == 'ping':
                     sender.send_control(protocol.pong(message.get('t'), round(time.time()*1000)))
-                elif kind == 'kf' and encoder:
-                    encoder.force_keyframe = True
+                elif kind == 'kf':
+                    if encoder:
+                        encoder.force_keyframe = True
+                    elif gpu_stream:
+                        gpu_stream.request_keyframe()
                 elif kind == 'stats':
                     receiver_stats = {str(k)[:64]: v for k, v in list(message.items())[:32]
                                       if type(v) in (int, float) and math.isfinite(v)}
@@ -222,6 +227,9 @@ def stream(sock, stopped, target, video, publish, virtual=None, layout_history=N
                 if new_signature != signature:
                     if injector:
                         injector.close()
+                    if gpu_stream:
+                        gpu_stream.close()
+                        gpu_stream = None
                     if capture_reader:
                         capture_reader.close()
                         capture_reader = None
@@ -231,11 +239,33 @@ def stream(sock, stopped, target, video, publish, virtual=None, layout_history=N
                         capture = None
                     if encoder:
                         encoder.close()
+                    encoder = capture = capture_reader = None
                     source = current
-                    encoder = encoding.create_encoder(size, fps, video.bitrate(target['transport']))
-                    capture = desktop.create_capture(source)
-                    if fps >= 90:
-                        capture_reader = LatestCapture(capture)
+                    bitrate = video.bitrate(target['transport'])
+                    use_gpu = False
+                    if (not gpu_failed and fps >= 90 and
+                            tuple(size) == (source.w, source.h) and gpu.available()):
+                        try:
+                            device, output = desktop.graphics_output_index(source.name)
+                        except (OSError, RuntimeError, ValueError, ImportError) as exc:
+                            log.info('原生 GPU 采集无法定位显示器，回退 CPU：%s', exc)
+                        else:
+                            if device == 0:
+                                try:
+                                    gpu_stream = gpu.GpuStream(
+                                        sender, output, size[0], size[1], fps, bitrate)
+                                    use_gpu = True
+                                except (OSError, RuntimeError) as exc:
+                                    gpu_failed = True
+                                    gpu_stream = None
+                                    log.warning('原生 GPU 采集启动失败，回退 CPU：%s', exc)
+                            else:
+                                log.info('显示器不在默认 DXGI 适配器上，回退 CPU 采集。')
+                    if not use_gpu:
+                        encoder = encoding.create_encoder(size, fps, bitrate)
+                        capture = desktop.create_capture(source)
+                        if fps >= 90:
+                            capture_reader = LatestCapture(capture)
                     injector = Injector(source, pen=getattr(video, 'pen', True), pressure={
                         'low': getattr(video, 'pressure_low', 0.0),
                         'high': getattr(video, 'pressure_high', 1.0),
@@ -253,6 +283,8 @@ def stream(sock, stopped, target, video, publish, virtual=None, layout_history=N
                                  'width': size[0], 'height': size[1], 'framesPerSecond': fps}))
                     # The capture backend includes the real Windows cursor.
                     sender.send_control(protocol.encode_control({'type': 'cursor', 'v': 0}))
+                    if gpu_stream:
+                        gpu_stream.start()
                     sender.reset_statistics()
                     refresh_at = None
                     first_frame = None
@@ -260,23 +292,41 @@ def stream(sock, stopped, target, video, publish, virtual=None, layout_history=N
                     remember_layout, reset_at = True, None
                     next_frame = time.monotonic()
                 actual_fps, timings = sender.statistics()
+                encoder_name = encoder.name if encoder else 'h264_nvenc'
+                encoder_format = encoder.input_format if encoder else 'd3d11'
+                capture_backend = capture.backend if capture else 'ddagrab-d3d11'
+                calibration = injector.calibration_state() if injector else None
                 publish(state='dialing' if reset_layout else 'streaming',
                         problem='正在同步 iPad 画面比例…' if reset_layout else '',
-                        encoder=encoder.name, capture_monitor=source.name,
+                        encoder=encoder_name, capture_monitor=source.name,
                         capture_size=[source.w, source.h], stream_size=list(size), target_fps=fps,
                         display_refresh_hz=desktop.refresh_rate(source.name),
                         receiver_max_fps=receiver_fps_limit(hello),
                         receiver_panel=list(protocol.panel_pixels(hello)),
-                        actual_fps=actual_fps, encoder_input_format=encoder.input_format,
-                        capture_backend=capture.backend, receiver_stats=receiver_stats,
+                        actual_fps=actual_fps, encoder_input_format=encoder_format,
+                        capture_backend=capture_backend, receiver_stats=receiver_stats,
                         timings_ms=timings,
                         pressure_range=injector.pressure_range() if injector else None,
-                        pressure_calibration=({**injector.calibration_state(), 'id': calibration_id}
-                                              if injector else None))
+                        pressure_calibration=({**calibration, 'id': calibration_id}
+                                              if isinstance(calibration, dict) else None))
                 next_check = time.monotonic() + 1
             if now >= next_ping:
                 sender.send_control(protocol.ping(capFps=round(sender.statistics()[0])))
                 next_ping = now + 2
+            if gpu_stream is not None:
+                if (gpu_stream.error is None and gpu_stream.first_receipt is None and
+                        now - gpu_stream.started_at > 3.0):
+                    gpu_stream.error = RuntimeError('原生 GPU 采集在 3 秒内没有输出首帧。')
+                if gpu_stream.error is not None:
+                    log.warning('原生 GPU 管线失败，切回 CPU 路径：%s', gpu_stream.error)
+                    gpu_stream.close()
+                    gpu_stream = None
+                    gpu_failed = True
+                    signature = None
+                    first_frame = None
+                    next_check = 0
+                elif first_frame is None:
+                    first_frame = gpu_stream.first_receipt
             if first_frame is not None and first_frame.sent.is_set() and remember_layout:
                 layout_history.remember(expected_id, size)
                 remember_layout = False
@@ -293,6 +343,9 @@ def stream(sock, stopped, target, video, publish, virtual=None, layout_history=N
                 # retain their previous fitted rect for the entire connection.
                 # Reopen just the video socket once; keep the virtual desktop.
                 return True
+            if gpu_stream is not None:
+                time.sleep(0.002)
+                continue
             if now < next_frame:
                 # Event.wait on Windows follows the coarse wait timeout and can
                 # round a 3 ms remainder up to a full scheduler tick. Python's
@@ -329,6 +382,8 @@ def stream(sock, stopped, target, video, publish, virtual=None, layout_history=N
         except OSError:
             pass
         sender.close()
+        if gpu_stream:
+            gpu_stream.close()
         reader.join(3)
         if injector:
             try:

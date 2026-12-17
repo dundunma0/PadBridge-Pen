@@ -18,6 +18,8 @@ htmlcov/
 *.deb
 *.exe
 *.msi
+native/gpu_capture/*.dll
+native/gpu_capture/*.obj
 *.zip
 *.tar.gz
 .DS_Store

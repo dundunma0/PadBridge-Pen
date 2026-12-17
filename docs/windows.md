@@ -297,6 +297,10 @@ CI 使用 `--headless-components` 真实安装并检查 Apple USB 服务；若 W
   分辨率，减少 CPU 缩放耗时。ProMotion iPad 仍上报 60 时，请关闭低电量模式，并在
   “设置 → 辅助功能 → 动态效果”中关闭“限制帧速率”，随后重启 OpenDisplay 并重新连接；
   PadBridge 读取的是 OpenDisplay 的 `hello.displayMaxFrameRate`。
+- **原生 GPU 采集**：0.5.0 起，原生分辨率且目标帧率 ≥ 90 时，Windows 会优先使用
+  `ddagrab → D3D11 → NVENC`，不再把整帧复制到 Python；状态中的 `capture_backend` 应为
+  `ddagrab-d3d11`。需要缩放、使用非默认 DXGI 适配器、无 NVENC 或原生模块启动失败时，
+  会自动回退到 `dxcam + PyAV` CPU 路径。
   这是应用程序专用的驱动设置，不属于 ZIP 内的配置；移动 EXE 或换电脑后需要重新选择对应路径。
   它会增加串流期间的显卡功耗。恢复该程序的默认电源管理设置即可撤销。
   用 `nvidia-smi` 的频率、功耗及上述耗时确认原因，不要仅凭 59/60 的整数显示判断丢帧。
