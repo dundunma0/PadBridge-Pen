@@ -227,6 +227,13 @@ class GraphicsCapture:
             raise RuntimeError('Windows 图形采集区域已变化，正在重新连接。')
         return frame if frame.flags.c_contiguous else frame.copy()
 
+    def grab_copy(self):
+        """Latest frame with dxcam's own copy; safer and faster for a capture thread."""
+        frame = self.camera.grab(copy=True, new_frame_only=False)
+        if frame is None or frame.shape != (self.monitor.h, self.monitor.w, 4):
+            raise RuntimeError('Windows 图形采集区域已变化，正在重新连接。')
+        return frame
+
     def close(self):
         if self.camera:
             self.camera.release()

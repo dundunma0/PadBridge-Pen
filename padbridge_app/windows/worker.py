@@ -83,10 +83,13 @@ class LatestCapture:
         try:
             while not self.stopped.is_set():
                 started = time.perf_counter()
-                pixels = self.capture.grab()
+                if hasattr(self.capture, 'grab_copy'):
+                    pixels = self.capture.grab_copy()
+                else:
+                    pixels = self.capture.grab()
+                    if not isinstance(pixels, (bytes, bytearray, memoryview)):
+                        pixels = pixels.copy()      # camera buffers are reused after grab()
                 grab_ms = (time.perf_counter() - started) * 1000
-                if not isinstance(pixels, (bytes, bytearray, memoryview)):
-                    pixels = pixels.copy()      # camera buffers are reused after grab()
                 item = (pixels, round(time.time() * 1000), grab_ms)
                 with self.frame_lock:
                     self.frame = item
