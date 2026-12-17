@@ -184,7 +184,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\package-windows.ps1
 ```
 
 本机已经单独跑过测试时可用 `-SkipTests` 跳过重复测试；需要指定 Python 时传
-`-Python C:\路径\python.exe`。产物位于 `dist/`，脚本结束会列出文件大小。
+`-Python C:\路径\python.exe`。使用 Anaconda 自带的 Python 时，PyInstaller 可能漏带运行库；
+建议用 python.org 的官方 CPython 创建独立环境，再通过 `-Venv .cache\pack-venv` 指定。
+产物位于 `dist/`，脚本会先运行新 EXE 的 `doctor` 自检，再列出文件大小。
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install -r requirements-windows-dev.txt

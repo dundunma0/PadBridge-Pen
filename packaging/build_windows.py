@@ -14,6 +14,20 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 from padbridge_app import __version__
 from build_installer import compile_installer, compiler_path
+
+# An Anaconda-based virtual environment can expose its older ICU before the
+# Windows copy Qt was built against, breaking the PySide6 import below.
+# Preloading the inbox DLL keeps that host-specific search path out of the way.
+if sys.platform == 'win32':
+    import ctypes
+    import os
+    inbox_icu = Path(os.environ.get('SystemRoot', r'C:\Windows')) / 'System32' / 'icuuc.dll'
+    if inbox_icu.is_file():
+        try:
+            ctypes.WinDLL(str(inbox_icu))
+        except OSError:
+            pass
+
 from windows_resources import resources
 from windows_dependencies import driver_payload
 
