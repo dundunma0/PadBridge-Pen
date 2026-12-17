@@ -137,12 +137,15 @@ def stop():
         virtual_display.park_idle()
 
 
-def request_pressure_calibration():
-    """Ask the streaming worker to arm exactly one pressure-calibration stroke."""
+def request_pressure_calibration(action='start'):
+    """Start collecting calibration strokes, or finish and lock the result."""
+    if action not in ('start', 'finish'):
+        raise ValueError('压感检测操作无效。')
     facts = storage.read_json(storage.STATE)
     if not storage.owned_process(facts):
         raise RuntimeError('请先连接 iPad，再开始压感检测。')
-    request = {'token': facts['token'], 'id': uuid.uuid4().hex, 'created': time.time()}
+    request = {'token': facts['token'], 'id': uuid.uuid4().hex, 'action': action,
+               'created': time.time()}
     storage.write_json(storage.CALIBRATION, request)
     return request['id']
 

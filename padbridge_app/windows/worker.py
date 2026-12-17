@@ -200,9 +200,14 @@ def stream(sock, stopped, target, video, publish, virtual=None, layout_history=N
                 if (parts := request) and parts.get('token') == token and parts.get('id'):
                     if parts['id'] != calibration_id:
                         calibration_id = str(parts['id'])
-                        injector.start_calibration()
+                        if parts.get('action') == 'finish':
+                            injector.finish_calibration()
+                            log.info('收到压感检测完成请求：%s', injector.calibration_state())
+                        else:
+                            injector.start_calibration()
+                            log.info('开始一次性压感检测：请用正常力度多画几笔有轻重变化的线，'
+                                     '完成后点击“完成检测”。')
                         storage.CALIBRATION.unlink(missing_ok=True)
-                        log.info('开始一次性压感检测：请在 iPad 上画一笔有明显轻重变化的线。')
                         publish(pressure_calibration={
                             **injector.calibration_state(), 'id': calibration_id})
             if now >= next_check:

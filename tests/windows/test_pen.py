@@ -88,37 +88,60 @@ def test_pressure_response_supports_range_curve_and_tilt_boost():
 
 def test_pressure_calibration_is_user_triggered_and_stays_fixed():
     injector = RecordingPen(pressure={'low': 0.0, 'high': 1.0})
-    injector.handle({'type': 'pencil', 'phase': 'down', 'x': 0.2, 'y': 0.5, 'pressure': 0.2})
-    injector.handle({'type': 'pencil', 'phase': 'move', 'x': 0.3, 'y': 0.5, 'pressure': 0.6})
-    injector.handle({'type': 'pencil', 'phase': 'up', 'x': 0.3, 'y': 0.5, 'pressure': 0.0})
+    def stroke(values):
+        injector.handle({'type': 'pencil', 'phase': 'down', 'x': 0.2, 'y': 0.5,
+                         'pressure': values[0]})
+        for value in values[1:]:
+            injector.handle({'type': 'pencil', 'phase': 'move', 'x': 0.3, 'y': 0.5,
+                             'pressure': value})
+        injector.handle({'type': 'pencil', 'phase': 'up', 'x': 0.3, 'y': 0.5, 'pressure': 0.0})
+
+    uniform = [0.2 + 0.6 * index / 15 for index in range(16)]
+    stroke(uniform)
     assert injector.pressure_range() == {'low': 0.0, 'high': 1.0}
     assert injector.calibration_state()['result'] is False
 
     injector.start_calibration()
-    injector.handle({'type': 'pencil', 'phase': 'down', 'x': 0.2, 'y': 0.5, 'pressure': 0.2})
-    injector.handle({'type': 'pencil', 'phase': 'move', 'x': 0.3, 'y': 0.5, 'pressure': 0.6})
-    injector.handle({'type': 'pencil', 'phase': 'up', 'x': 0.3, 'y': 0.5, 'pressure': 0.0})
-    assert injector.pressure_range() == {'low': 0.2, 'high': 0.6}
-    assert injector.calibration_state() == {
-        'active': False, 'result': True, 'problem': '', 'low': 0.2, 'high': 0.6}
+    stroke(uniform)
+    stroke(uniform)
+    assert injector.calibration_state()['active'] is True
+    assert injector.calibration_state()['result'] is False
+    assert injector.calibration_state()['strokes'] == 2
+    assert injector.finish_calibration() is True
+    expected = pen_input.calibrate_pressure(uniform + uniform)
+    assert injector.pressure_range() == {'low': expected['low'], 'high': expected['high']}
+    state = injector.calibration_state()
+    assert state['result'] is True and state['active'] is False
+    assert state['curve'] == expected['curve']
     injector.calls.clear()
     injector.handle({'type': 'pencil', 'phase': 'down', 'x': 0.2, 'y': 0.5, 'pressure': 0.4})
     down_call = next(call for call in injector.calls if call.flags & pen_input.POINTER_FLAG_DOWN)
-    assert down_call.pressure == 512       # (0.4 - 0.2) / (0.6 - 0.2) -> 50%
+    output = pen_input.pressure_response(
+        0.4, expected['low'], expected['high'], expected['curve'])
+    assert down_call.pressure == round(output * 1024)
     injector.handle({'type': 'pencil', 'phase': 'move', 'x': 0.3, 'y': 0.5, 'pressure': 0.9})
     injector.handle({'type': 'pencil', 'phase': 'up', 'x': 0.3, 'y': 0.5, 'pressure': 0.0})
-    assert injector.pressure_range() == {'low': 0.2, 'high': 0.6}  # later strokes do not recalibrate
+    assert injector.pressure_range() == {'low': expected['low'], 'high': expected['high']}
 
 
-def test_pressure_calibration_rejects_a_flat_stroke_and_waits_for_another():
+def test_pressure_calibration_requires_multiple_qualifying_strokes():
     injector = RecordingPen()
     injector.start_calibration()
     injector.handle({'type': 'pencil', 'phase': 'down', 'x': 0.2, 'y': 0.5, 'pressure': 0.5})
     injector.handle({'type': 'pencil', 'phase': 'up', 'x': 0.2, 'y': 0.5, 'pressure': 0.0})
+    assert injector.finish_calibration() is False
     state = injector.calibration_state()
     assert state['active'] is True and state['result'] is False
-    assert '压差不足' in state['problem']
+    assert '至少画两笔' in state['problem']
     assert injector.pressure_range() == {'low': 0.0, 'high': 1.0}
+
+
+def test_calibration_rejects_outlier_spikes_and_fits_the_middle_pressure():
+    samples = [0.0, 1.0] + [0.2 + 0.6 * index / 100 for index in range(101)]
+    result = pen_input.calibrate_pressure(samples)
+    assert result['low'] == pytest.approx(0.2, abs=0.01)
+    assert result['high'] == pytest.approx(0.8, abs=0.01)
+    assert result['curve'] == pytest.approx(1.0, abs=0.03)
 
 
 def test_injector_forwards_pressure_calibration_to_the_pen_device():
@@ -129,8 +152,9 @@ def test_injector_forwards_pressure_calibration_to_the_pen_device():
     injector.handle({'type': 'pencil', 'phase': 'down', 'x': 0.2, 'y': 0.5, 'pressure': 0.2})
     injector.handle({'type': 'pencil', 'phase': 'move', 'x': 0.3, 'y': 0.5, 'pressure': 0.6})
     injector.handle({'type': 'pencil', 'phase': 'up', 'x': 0.3, 'y': 0.5, 'pressure': 0.0})
-    assert injector.calibration_state()['result'] is True
-    assert injector.pressure_range() == {'low': 0.2, 'high': 0.6}
+    # A single short stroke is not enough for distribution-based calibration.
+    assert injector.finish_calibration() is False
+    assert injector.calibration_state()['active'] is True
 
 
 def test_manual_pressure_profile_and_tilt_boost_change_injected_pressure():

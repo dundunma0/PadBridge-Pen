@@ -17,6 +17,7 @@ import ctypes as ct
 from ctypes import wintypes as wt
 import logging
 import math
+import statistics
 import time
 
 log = logging.getLogger(__name__)
@@ -106,6 +107,32 @@ def pressure_response(value, low=0.0, high=1.0, curve=1.0, altitude=None, tilt_g
     return min(max(output, 0.0), 1.0)
 
 
+def calibrate_pressure(samples, minimum_samples=24):
+    """Robust one-shot calibration from a sample of raw pressure readings.
+
+    The 2%..98% quantiles discard accidental spikes; the median of that span
+    is mapped to 50% output and determines the automatic curve.
+    """
+    values = sorted(min(max(float(v), 0.0), 1.0) for v in samples if _number(v))
+    if len(values) < minimum_samples:
+        raise ValueError('有效采样不足，请再画几笔轻重变化明显的线。')
+
+    def quantile(fraction):
+        index = round((len(values) - 1) * fraction)
+        return values[min(len(values) - 1, max(0, index))]
+
+    low, high = quantile(0.02), quantile(0.98)
+    if high - low < 0.08:
+        raise ValueError('压力变化范围不足 8%，请分几笔画得更轻、更重一些。')
+    middle = (statistics.median(values) - low) / (high - low)
+    if 0.03 < middle < 0.97:
+        curve = math.log(0.5) / math.log(middle)
+    else:
+        curve = 1.0
+    return {'low': round(low, 4), 'high': round(high, 4),
+            'curve': round(min(max(curve, 0.5), 2.0), 2)}
+
+
 def pen_mask(flags):
     """Only in-contact frames carry pressure/tilt.
 
@@ -127,7 +154,6 @@ class PenInjector:
     # for the first in-range -> contact transition.
     MIN_FRAME_INTERVAL_S = 0.02
     ENTER_DELAY_S = 0.025
-    MIN_CALIBRATION_RANGE = 0.08
 
     def __init__(self, geometry, clock=time.monotonic, pressure=None):
         self.geometry = geometry
@@ -159,6 +185,8 @@ class PenInjector:
         self._calibration_problem = ''
         self._stroke_low = None
         self._stroke_high = None
+        self._calibration_samples = []
+        self._calibration_strokes = 0
 
     @staticmethod
     def _setting(value, low, high, default):
@@ -191,6 +219,8 @@ class PenInjector:
         self._calibration_result = None
         self._calibration_problem = ''
         self._stroke_low = self._stroke_high = None
+        self._calibration_samples = []
+        self._calibration_strokes = 0
 
     # -- pacing ---------------------------------------------------------------
     def _wait(self, seconds):
@@ -307,11 +337,13 @@ class PenInjector:
                                  self.pressure_curve, altitude, self.tilt_gain)
 
     def start_calibration(self):
-        """Arm one user-triggered calibration stroke; the result stays fixed."""
+        """Start collecting representative strokes; nothing changes until Finish."""
         self._calibrating = True
         self._calibration_result = None
         self._calibration_problem = ''
         self._stroke_low = self._stroke_high = None
+        self._calibration_samples = []
+        self._calibration_strokes = 0
 
     def calibration_state(self):
         result = self._calibration_result
@@ -319,34 +351,54 @@ class PenInjector:
             'active': self._calibrating,
             'result': result is not None,
             'problem': self._calibration_problem,
+            'strokes': self._calibration_strokes,
+            'samples': len(self._calibration_samples),
             'low': result['low'] if result else None,
             'high': result['high'] if result else None,
+            'curve': result['curve'] if result else None,
         }
 
     def _begin_stroke(self, raw):
+        self._calibration_problem = ''
         self._stroke_low = self._stroke_high = raw
+        if raw > 0.005:
+            self._calibration_samples.append(raw)
 
     def _observe_pressure(self, raw):
         if not self._calibrating or self._stroke_low is None:
             return
         self._stroke_low = min(self._stroke_low, raw)
         self._stroke_high = max(self._stroke_high, raw)
+        if raw > 0.005:
+            self._calibration_samples.append(raw)
 
     def _finish_stroke(self):
         if self._calibrating and self._stroke_low is not None:
-            if self._stroke_high - self._stroke_low >= self.MIN_CALIBRATION_RANGE:
-                self.pressure_low, self.pressure_high = self._stroke_low, self._stroke_high
-                self._calibration_result = {
-                    'low': round(self.pressure_low, 4),
-                    'high': round(self.pressure_high, 4),
-                }
-                self._calibrating = False
-                self._calibration_problem = ''
-                log.info('压感检测完成：固定范围 %.0f%%–%.0f%%',
-                         self.pressure_low * 100, self.pressure_high * 100)
-            else:
-                self._calibration_problem = '压差不足 8%，请再画一笔轻重变化更明显的线。'
+            if self._stroke_high - self._stroke_low >= 0.04:
+                self._calibration_strokes += 1
         self._stroke_low = self._stroke_high = None
+
+    def finish_calibration(self):
+        """Fit a fixed range and curve from all collected calibration strokes."""
+        if not self._calibrating:
+            return False
+        if self._calibration_strokes < 2:
+            self._calibration_problem = '请至少画两笔有明显轻重变化的线，再点击“完成检测”。'
+            return False
+        try:
+            result = calibrate_pressure(self._calibration_samples)
+        except ValueError as exc:
+            self._calibration_problem = str(exc)
+            return False
+        self.pressure_low, self.pressure_high = result['low'], result['high']
+        self.pressure_curve = result['curve']
+        self._calibration_result = result
+        self._calibrating = False
+        self._calibration_problem = ''
+        self._calibration_samples = []
+        log.info('压感检测完成：固定范围 %.0f%%–%.0f%%，自动曲线 %.2f',
+                 self.pressure_low * 100, self.pressure_high * 100, self.pressure_curve)
+        return True
 
     # -- protocol -------------------------------------------------------------
     def handle(self, message):

@@ -33,6 +33,7 @@ class Window(QMainWindow):
         self.error_message = ''
         self.shown_pid = None
         self.shown_calibration = None
+        self.calibration_active = False
         self.events = queue.Queue()
         self.pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix='padbridge-ui')
         self.tray = None
@@ -78,7 +79,7 @@ class Window(QMainWindow):
                         self.disconnect_display, self.search, lambda: self.show_page('video'),
                         lambda: os.startfile('ms-settings:display'), self.install_extension)
         self.video = VideoPanel(self.saved['video_options'], self.settings_changed,
-                                self.start_pressure_calibration)
+                                self.pressure_calibration_action)
         self.pages = {}
         for name, widget in (('connection', self.connection.widget), ('video', self.video.widget),
                              ('about', self.about_page())):
@@ -186,12 +187,18 @@ class Window(QMainWindow):
         except (ValueError, OSError) as exc:
             self.video.notice.setText(str(exc))
 
-    def start_pressure_calibration(self):
+    def pressure_calibration_action(self):
         try:
-            service.request_pressure_calibration()
+            if self.calibration_active:
+                service.request_pressure_calibration('finish')
+                self.video.set_calibration_status('正在分析采样并生成曲线…', active=True)
+            else:
+                service.request_pressure_calibration('start')
+                self.calibration_active = True
+                self.video.set_calibration_status(
+                    '检测已开始：请用正常力度多画几笔有轻重变化的线；完成后点击“完成检测”。',
+                    active=True)
             self.video.notice.clear()
-            self.video.set_calibration_status(
-                '检测已开始：请在 iPad 上用 Apple Pencil 画一笔从轻到重变化明显的线。', active=True)
         except (OSError, RuntimeError, ValueError) as exc:
             self.video.set_calibration_status(str(exc))
             self.video.notice.setText(str(exc))
@@ -203,7 +210,8 @@ class Window(QMainWindow):
             saved = preferences()
             video = VideoOptions.from_dict(saved.get('video_options'))
             video = replace(video, pressure_low=float(calibration['low']),
-                            pressure_high=float(calibration['high']))
+                            pressure_high=float(calibration['high']),
+                            pressure_curve=float(calibration['curve']))
             saved['video_options'] = video.to_dict()
             save_preferences(saved)
         except (KeyError, TypeError, ValueError, OSError):
@@ -250,21 +258,27 @@ class Window(QMainWindow):
         calibration = facts.get('pressure_calibration') if streaming else None
         active = bool(isinstance(calibration, dict) and calibration.get('active'))
         result = bool(isinstance(calibration, dict) and calibration.get('result'))
-        self.video.calibration_button.setEnabled(streaming and not active)
+        self.calibration_active = active
+        self.video.calibration_button.setEnabled(streaming)
         if streaming and isinstance(calibration, dict):
             if result:
                 self.adopt_pressure_calibration(calibration)
                 self.video.set_calibration_status(
-                    f'已固定为 {calibration["low"]:.0%}–{calibration["high"]:.0%}；'
-                    '需要时可以重新检测。', result=True)
+                    f'已固定为 {calibration["low"]:.0%}–{calibration["high"]:.0%}，'
+                    f'自动曲线 {calibration.get("curve", 1.0):.2f}；需要时可以重新检测。',
+                    result=True)
             elif active:
-                self.video.set_calibration_status(
-                    calibration.get('problem') or
-                    '检测中：请在 iPad 上用 Apple Pencil 画一笔从轻到重变化明显的线。',
-                    active=True)
+                if calibration.get('problem'):
+                    message = calibration['problem']
+                else:
+                    message = (f'检测中：已收集 {calibration.get("strokes", 0)} 笔 / '
+                               f'{calibration.get("samples", 0)} 个采样；继续用正常力度多画几笔，'
+                               '完成后点击“完成检测”。')
+                self.video.set_calibration_status(message, active=True)
             else:
                 self.video.set_calibration_status(
-                    '点击“开始检测”，在 iPad 上用 Apple Pencil 画一笔；结果会固定保存，不再自动变化。')
+                    '点击“开始检测”，用 Apple Pencil 连续画几笔有轻重变化的线，再点击“完成检测”；'
+                    '系统会按样本分布生成范围与曲线并固定保存。')
         elif self.running:
             self.video.set_calibration_status('等待画面连接后即可开始压感检测。')
         else:

@@ -206,11 +206,22 @@ def test_one_shot_calibration_updates_the_graph_and_persists_the_fixed_range(win
         'video_options': VideoOptions().to_dict(),
         'pressure_range': {'low': 0.2, 'high': 0.8},
         'pressure_calibration': {'id': 'cal-1', 'active': False, 'result': True,
-                                 'problem': '', 'low': 0.2, 'high': 0.8},
+                                 'problem': '', 'low': 0.2, 'high': 0.8, 'curve': 0.65},
     }
     monkeypatch.setattr(ui.service, 'current_status', lambda: facts)
     window.refresh()
-    assert window.video.pressure_curve.values()[:2] == (0.2, 0.8)
+    assert window.video.pressure_curve.values() == (0.2, 0.8, 0.65)
     assert window.video.calibration_button.text() == '重新检测'
     saved = ui.save_preferences.call_args.args[0]['video_options']
-    assert (saved['pressure_low'], saved['pressure_high']) == (0.2, 0.8)
+    assert (saved['pressure_low'], saved['pressure_high'], saved['pressure_curve']) == (0.2, 0.8, 0.65)
+
+
+def test_calibration_button_starts_collecting_then_finishes(window, monkeypatch):
+    request = Mock()
+    monkeypatch.setattr(ui.service, 'request_pressure_calibration', request)
+    window.calibration_active = False
+    window.pressure_calibration_action()
+    request.assert_called_with('start')
+    assert window.video.calibration_button.text() == '完成检测'
+    window.pressure_calibration_action()
+    request.assert_called_with('finish')

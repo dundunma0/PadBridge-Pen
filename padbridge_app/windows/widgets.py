@@ -501,7 +501,7 @@ class VideoPanel:
 
     def set_calibration_status(self, text, active=False, result=False):
         self.calibration_status.setText(text)
-        self.calibration_button.setText('等待笔画…' if active else ('重新检测' if result else '开始检测'))
+        self.calibration_button.setText('完成检测' if active else ('重新检测' if result else '开始检测'))
 
     def update_visibility(self):
         self.custom.setVisible(self.resolution.currentData() == 'custom')

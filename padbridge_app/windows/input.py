@@ -180,6 +180,11 @@ class Injector:
         if self.pen is not None:
             self.pen.start_calibration()
 
+    def finish_calibration(self):
+        if self.pen is not None:
+            return self.pen.finish_calibration()
+        return False
+
     def calibration_state(self):
         return self.pen.calibration_state() if self.pen is not None else None
 
