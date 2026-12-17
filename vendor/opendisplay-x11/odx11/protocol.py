@@ -13,7 +13,8 @@ HEADER = struct.Struct(">I")
 MAX_INBOUND = 1 << 20          # receiver → sender payloads are 1 .. 2^20-1 bytes
 MAX_CONTROL = 32768            # sender → receiver control must stay below this
 
-SENDER_PV = 2                  # stays 2 until Pencil handling exists (§4)
+SENDER_PV = 2                  # default: the receiver degrades a stylus to `touch`
+SENDER_PV_PEN = 3              # advertise once `pencil`/`proximity` are handled (PadBridge Windows)
 SENDER_MIN_PV = 1
 UNLIMITED = 1e9                # pragma: no mutate — stands for "no limit"; any huge value is equivalent
 
@@ -51,8 +52,10 @@ def encode_video(access_unit: bytes, cap_ms: int | None = None, snd_ms: int | No
     return frame(payload)
 
 
-def welcome() -> bytes:
-    return encode_control({"type": "welcome", "pv": SENDER_PV, "min": SENDER_MIN_PV})
+def welcome(pv: int = SENDER_PV, min_pv: int = SENDER_MIN_PV) -> bytes:
+    """`pv` 3 tells a `pv` 3 receiver to send `pencil`/`proximity` instead of
+    degrading the stylus to `touch` (upstream §6.1, "Pencil fallback")."""
+    return encode_control({"type": "welcome", "pv": int(pv), "min": int(min_pv)})
 
 
 def pong(t, now_ms: int) -> bytes:

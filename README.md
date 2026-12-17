@@ -4,6 +4,12 @@
 支持 Ubuntu/Xorg 和 Windows 11 x64；Windows 安装器会自动配置 USB 和扩展屏幕组件。
 iPad 端使用 [OpenDisplay](https://apps.apple.com/app/id6780264891)（Philip Poloczek）。
 
+> **来源说明**：本仓库是基于 [LittleChen12/Pad_Bridge](https://github.com/LittleChen12/Pad_Bridge)
+> 的独立衍生版本，不向上游推送改动。上游基线、修改清单和许可证见 [SOURCE.md](SOURCE.md)。
+> 本仓库新增 Windows Apple Pencil 压感、相关设置开关与一键打包脚本。
+> 下方 0.3.4 下载链接指向上游发布页；本仓库 0.3.5 Windows 包使用
+> `powershell -NoProfile -ExecutionPolicy Bypass -File .\package-windows.ps1` 构建。
+
 [下载最新版本](https://github.com/LittleChen12/Pad_Bridge/releases/latest) ·
 [Windows 11 使用说明](docs/windows.md) · [开发与构建](CONTRIBUTING.md) · [0.3.4 发布说明](docs/releases/v0.3.4.md)
 
@@ -170,7 +176,8 @@ python3 packaging/build_deb.py
 
 ## 已知边界与来源
 
-当前不支持 Wayland、音频、剪贴板、Apple Pencil 压感或多 iPad 并行。
+Windows 支持 Apple Pencil 压感与倾角（Windows Ink 合成笔，无需安装驱动）；
+Ubuntu 版仍不支持 Pencil 压感。当前不支持 Wayland、音频、剪贴板或多 iPad 并行。
 Wi-Fi 使用原生 OpenDisplay TCP 协议，当前不加密且没有身份认证，适用于可信局域网。
 无云服务器或公网中转。
 

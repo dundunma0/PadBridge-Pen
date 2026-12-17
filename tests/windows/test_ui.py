@@ -140,3 +140,12 @@ def test_custom_resolution_and_auto_bitrate_roundtrip(window):
     window.video.auto.setChecked(True)
     assert window.video.values().bitrate_mbps == 0
     assert window.video.manual.isHidden()
+
+
+def test_pen_toggle_is_persisted_and_old_preferences_keep_it_enabled(window):
+    window.video.load({'resolution': 'native', 'fps': 60})
+    assert window.video.pen.isChecked()
+    window.video.pen.setChecked(False)
+    assert window.video.values().pen is False
+    window.save_settings()
+    assert ui.save_preferences.call_args.args[0]['video_options']['pen'] is False

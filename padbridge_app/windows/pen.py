@@ -1,0 +1,249 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Apple Pencil (OpenDisplay `pencil` / `proximity`) -> Windows Ink pen input.
+
+Windows has no API to drive a Wintab digitizer from user mode, but since
+Windows 10 1809 it can *synthesize* a real pen device:
+`CreateSyntheticPointerDevice` + `InjectSyntheticPointerInput` (user32). The
+injected events reach applications through WM_POINTER, the same path a
+Surface Pen uses, so pressure- and tilt-aware apps (Photoshop, Krita, CLIP
+STUDIO PAINT, Affinity, OneNote, Blender, …) receive pressure without any
+driver installation.
+
+Coordinates: the OpenDisplay protocol normalises `pencil.x/y` against the
+transmitted video, while the pointer API wants physical desktop pixels — the
+same space `Injector` already maps touch/scroll into.
+"""
+import ctypes as ct
+from ctypes import wintypes as wt
+import logging
+import math
+import time
+
+log = logging.getLogger(__name__)
+
+# POINTER_INPUT_TYPE: PT_POINTER=1, PT_TOUCH=2, PT_PEN=3, PT_MOUSE=4.
+# 4 would ask for a synthetic *mouse* and CreateSyntheticPointerDevice rejects it.
+PT_PEN = 3
+POINTER_FEEDBACK_DEFAULT = 1
+PEN_MASK_PRESSURE, PEN_MASK_ROTATION, PEN_MASK_TILTX, PEN_MASK_TILTY = 0x1, 0x2, 0x4, 0x8
+
+POINTER_FLAG_NEW = 0x00000001
+POINTER_FLAG_INRANGE = 0x00000002
+POINTER_FLAG_INCONTACT = 0x00000004
+POINTER_FLAG_FIRSTBUTTON = 0x00000010
+POINTER_FLAG_PRIMARY = 0x00002000
+POINTER_FLAG_CONFIDENCE = 0x00004000
+POINTER_FLAG_DOWN = 0x00010000
+POINTER_FLAG_UPDATE = 0x00020000
+POINTER_FLAG_UP = 0x00040000
+
+PEN_PRESSURE_MAX = 1024
+PEN_TILT_MAX = 90          # degrees, the range POINTER_PEN_INFO documents
+
+
+class POINTER_INFO(ct.Structure):
+    _fields_ = [('pointerType', wt.UINT), ('pointerId', wt.UINT), ('frameId', wt.UINT),
+                ('pointerFlags', wt.UINT), ('sourceDevice', wt.HANDLE), ('hwndTarget', wt.HWND),
+                ('ptPixelLocation', wt.POINT), ('ptHimetricLocation', wt.POINT),
+                ('ptPixelLocationRaw', wt.POINT), ('ptHimetricLocationRaw', wt.POINT),
+                ('dwTime', wt.DWORD), ('historyCount', wt.UINT), ('inputState', ct.c_int32),
+                ('dwKeyStates', wt.UINT), ('performanceCount', ct.c_uint64),
+                ('buttonChangeType', wt.UINT)]
+
+
+class POINTER_PEN_INFO(ct.Structure):
+    _fields_ = [('pointerInfo', POINTER_INFO), ('penFlags', wt.UINT), ('penMask', wt.UINT),
+                ('pressure', wt.UINT),
+                ('rotation', wt.UINT), ('tiltX', ct.c_int32), ('tiltY', ct.c_int32)]
+
+
+class _PointerUnion(ct.Union):
+    _fields_ = [('pen', POINTER_PEN_INFO)]
+
+
+class POINTER_TYPE_INFO(ct.Structure):
+    _fields_ = [('type', wt.UINT), ('u', _PointerUnion)]
+
+
+def _number(value):
+    return type(value) in (int, float) and math.isfinite(value)
+
+
+def pointer_capable():
+    """True when this Windows build exposes the synthetic-pointer API."""
+    user = ct.WinDLL('user32', use_last_error=True)
+    return hasattr(user, 'CreateSyntheticPointerDevice') and hasattr(user, 'InjectSyntheticPointerInput')
+
+
+def pen_angles(azimuth, altitude):
+    """Protocol radians (altitude pi/2 = perpendicular) -> (tiltX, tiltY) degrees.
+
+    Windows reports tilt as the deviation from the normal, split over the two
+    axes, which is what painting apps expect for brush tilt."""
+    tilt = PEN_TILT_MAX - min(max(math.degrees(altitude), 0.0), PEN_TILT_MAX)
+    return (round(tilt * math.cos(azimuth)), round(tilt * math.sin(azimuth)))
+
+
+def pressure_units(value):
+    """0..1 protocol pressure -> 1..1024 (zero would mean "not pressed")."""
+    level = value if _number(value) else 0.0
+    return max(1, min(PEN_PRESSURE_MAX, round(min(max(level, 0.0), 1.0) * PEN_PRESSURE_MAX)))
+
+
+def pen_mask(flags):
+    """Only in-contact frames carry pressure/tilt.
+
+    Windows rejects some out-of-contact combinations and delays the lift by
+    roughly half a second when pressure/tilt are still marked valid on an UP
+    frame. Hover and leave frames must therefore clear the mask.
+    """
+    if flags & POINTER_FLAG_INCONTACT:
+        return PEN_MASK_PRESSURE | PEN_MASK_TILTX | PEN_MASK_TILTY
+    return 0
+
+
+class PenInjector:
+    """Maps OpenDisplay pen messages onto one synthetic Windows pen device."""
+
+    def __init__(self, geometry, clock=time.monotonic):
+        self.geometry = geometry
+        self.clock = clock
+        self.user = ct.WinDLL('user32', use_last_error=True)
+        self.user.CreateSyntheticPointerDevice.argtypes = [wt.UINT, wt.UINT, wt.UINT]
+        self.user.CreateSyntheticPointerDevice.restype = ct.c_void_p
+        self.user.InjectSyntheticPointerInput.argtypes = [ct.c_void_p, ct.POINTER(POINTER_TYPE_INFO),
+                                                          wt.UINT]
+        self.user.InjectSyntheticPointerInput.restype = wt.BOOL
+        self.user.DestroySyntheticPointerDevice.argtypes = [ct.c_void_p]
+        self.user.DestroySyntheticPointerDevice.restype = None
+        self.device = None
+        self.in_contact = False
+        self.in_range = False
+        self.frame = 0
+        self.last_point = None
+        self.failures = 0
+
+    # -- device ---------------------------------------------------------------
+    def open(self):
+        if self.device is not None:
+            return self.device
+        device = self.user.CreateSyntheticPointerDevice(PT_PEN, 1, POINTER_FEEDBACK_DEFAULT)
+        if not device:
+            raise OSError(ct.get_last_error(), '无法创建 Windows Ink 合成笔设备')
+        self.device = device
+        return device
+
+    def close(self):
+        if self.device is None:
+            return
+        try:
+            self.user.DestroySyntheticPointerDevice(self.device)
+        except (AttributeError, OSError):
+            pass
+        self.device = None
+        self.in_contact = self.in_range = False
+        self.last_point = None
+
+    # -- geometry -------------------------------------------------------------
+    def to_screen(self, x, y):
+        geom = self.geometry
+        x = min(max(float(x), 0.0), 1.0)
+        y = min(max(float(y), 0.0), 1.0)
+        return (geom.x + round(x * max(0, geom.w - 1)), geom.y + round(y * max(0, geom.h - 1)))
+
+    # -- injection ------------------------------------------------------------
+    def _inject(self, flags, point, pressure=0, tilt=(0, 0)):
+        self.open()
+        in_contact = bool(flags & POINTER_FLAG_INCONTACT)
+        info = POINTER_TYPE_INFO()
+        info.type = PT_PEN
+        pen = info.u.pen
+        pointer = pen.pointerInfo
+        pointer.pointerType = PT_PEN
+        pointer.pointerId = 1
+        self.frame = (self.frame + 1) & 0xFFFFFFFF
+        pointer.frameId = self.frame
+        pointer.pointerFlags = flags
+        pointer.ptPixelLocation = wt.POINT(int(point[0]), int(point[1]))
+        pointer.ptPixelLocationRaw = wt.POINT(int(point[0]), int(point[1]))
+        pointer.dwTime = int(self.clock() * 1000) & 0xFFFFFFFF
+        pen.penFlags = 0
+        pen.penMask = pen_mask(flags)
+        pen.pressure = int(pressure) if in_contact else 0
+        pen.tiltX = int(tilt[0]) if in_contact else 0
+        pen.tiltY = int(tilt[1]) if in_contact else 0
+        if not self.user.InjectSyntheticPointerInput(ct.c_void_p(self.device), ct.byref(info), 1):
+            raise OSError(ct.get_last_error(), 'Windows 拒绝了笔输入注入')
+
+    def down(self, point, pressure, tilt):
+        self._inject(POINTER_FLAG_DOWN | POINTER_FLAG_INRANGE | POINTER_FLAG_INCONTACT,
+                     point, pressure, tilt)
+        self.in_contact = self.in_range = True
+        self.last_point = point
+
+    def move(self, point, pressure, tilt):
+        if not self.in_contact:                      # a hover move: in range, not pressed
+            self.hover(point, tilt)
+            return
+        self._inject(POINTER_FLAG_UPDATE | POINTER_FLAG_INRANGE | POINTER_FLAG_INCONTACT,
+                     point, pressure, tilt)
+        self.last_point = point
+
+    def hover(self, point, tilt):
+        self._inject(POINTER_FLAG_INRANGE | POINTER_FLAG_UPDATE, point, 0, (0, 0))
+        self.in_range = True
+        self.last_point = point
+
+    def up(self, point, tilt):
+        if not self.in_contact:
+            self.leave(point, tilt)
+            return
+        self._inject(POINTER_FLAG_UP | POINTER_FLAG_INRANGE, point, 0, (0, 0))
+        self.in_contact = False
+        self.last_point = point
+
+    def leave(self, point=None, tilt=(0, 0)):
+        point = point or self.last_point
+        if self.in_contact:
+            self.up(point or (0, 0), tilt)
+        if point is not None and self.in_range:
+            self._inject(POINTER_FLAG_UPDATE, point, 0, (0, 0))
+        self.in_contact = self.in_range = False
+
+    # -- protocol -------------------------------------------------------------
+    def handle(self, message):
+        """Apply one `pencil` / `proximity` message. Raises OSError when injection fails."""
+        kind = message.get('type')
+        if kind == 'proximity':
+            if not (_number(message.get('x')) and _number(message.get('y'))):
+                return
+            point = self.to_screen(message['x'], message['y'])
+            if message.get('entering'):
+                self.hover(point, (0, 0))
+            else:
+                self.leave(point)
+            return
+        if kind != 'pencil':
+            return
+        if not (_number(message.get('x')) and _number(message.get('y'))):
+            return
+        point = self.to_screen(message['x'], message['y'])
+        pressure = pressure_units(message.get('pressure'))
+        azimuth = message.get('azimuth')
+        altitude = message.get('altitude')
+        tilt = pen_angles(azimuth, altitude) if _number(azimuth) and _number(altitude) else (0, 0)
+        phase = message.get('phase')
+        if phase == 'down':
+            self.down(point, pressure, tilt)
+        elif phase == 'move':
+            self.move(point, pressure, tilt)
+        elif phase == 'up':
+            self.up(point, tilt)
+        elif phase == 'hover':
+            self.hover(point, tilt)
+
+    def release(self):
+        """Session end: never leave a pen button held down."""
+        if self.in_contact:
+            self.up(self.last_point or (0, 0), (0, 0))
+        self.leave(self.last_point, (0, 0))

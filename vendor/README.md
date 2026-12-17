@@ -16,7 +16,7 @@ submodule, so a normal clone and a source archive include the dependency. Upstre
 installer scripts, development tools, CI, performance reports and Git metadata are
 not included. The original sources remain available at the pinned upstream revision.
 
-Local changes are confined to `odx11/daemon.py` and recorded in
+Local changes are confined to `odx11/daemon.py` and `odx11/protocol.py` and recorded in
 [`opendisplay-x11.patch`](opendisplay-x11.patch):
 
 - Allow transport-specific socket configuration.
@@ -25,6 +25,7 @@ Local changes are confined to `odx11/daemon.py` and recorded in
 - Publish encoded dimensions and target frame rate.
 - Inject an ordered socket writer without blocking GLib on network sends.
 - Publish bounded receiver statistics and rolling pipeline/sender timings only while streaming.
+- Allow the sender to announce protocol v3 when Pencil input is supported.
 
 Display creation, read-only mirroring, encoding, capture recovery and the controller
 are implemented in `padbridge_app/`. Refresh the patch and run `./test.sh --unit-only`

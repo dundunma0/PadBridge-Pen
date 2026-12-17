@@ -255,6 +255,12 @@ class VideoPanel:
         self.bitrate = self.spin(1, 50, 1, '手动码率')
         self.manual = row(self.bitrate, label('Mbps · 1–50', 'muted'), None)
         grid.addWidget(self.manual, 4, 1)
+        self.pen = Switch()
+        self.pen.setAccessibleName('手写笔压感')
+        self.pen.setToolTip('打开后把 Apple Pencil 作为 Windows Ink 笔输入：压感、倾角、悬停预览，'
+                            '笔尖使用期间自动忽略手掌触控。关闭则手写笔按鼠标处理。')
+        grid.addWidget(label('手写笔压感', 'field-label'), 5, 0)
+        grid.addWidget(row(self.pen, label('Apple Pencil · Windows Ink', 'muted'), None), 5, 1)
         layout.addWidget(self.controls)
         self.hint = label('画面等比缩放，保留电脑显示设置；扩展屏尺寸在 Windows 显示设置中调整。', 'hint', True)
         layout.addWidget(self.hint)
@@ -266,6 +272,7 @@ class VideoPanel:
         for item in (self.width, self.height, self.fps, self.bitrate):
             item.valueChanged.connect(changed)
         self.auto.toggled.connect(changed)
+        self.pen.toggled.connect(changed)
 
     @staticmethod
     def spin(minimum, maximum, step, name):
@@ -286,13 +293,15 @@ class VideoPanel:
         self.fps.setValue(video.fps)
         self.auto.setChecked(video.bitrate_mbps == 0)
         self.bitrate.setValue(video.bitrate_mbps or 10)
+        self.pen.setChecked(video.pen)
         self.update_visibility()
 
     def values(self):
         value = self.resolution.currentData()
         if value == 'custom':
             value = f'{self.width.value()}x{self.height.value()}'
-        return VideoOptions(value, self.fps.value(), 0 if self.auto.isChecked() else self.bitrate.value())
+        return VideoOptions(value, self.fps.value(), 0 if self.auto.isChecked() else self.bitrate.value(),
+                            self.pen.isChecked())
 
     def update_visibility(self):
         self.custom.setVisible(self.resolution.currentData() == 'custom')

@@ -25,6 +25,7 @@ class VideoOptions:
     resolution: str = 'native'
     fps: int = 60
     bitrate_mbps: int = 0  # 0 selects the tested transport default.
+    pen: bool = True       # Windows: advertise pv 3 and inject Apple Pencil as Windows Ink
 
     def __post_init__(self):
         if self.resolution != 'native':
@@ -38,6 +39,8 @@ class VideoOptions:
             raise ValueError('目标帧率须为 15～120 的整数。')
         if type(self.bitrate_mbps) is not int or not 0 <= self.bitrate_mbps <= 50:
             raise ValueError('码率须为 1～50 Mbps 的整数，或 0（自动）。')
+        if type(self.pen) is not bool:
+            raise ValueError('手写笔压感开关无效。')
 
     @property
     def size(self):
@@ -55,4 +58,5 @@ class VideoOptions:
             return cls()
         if not isinstance(data, dict):
             raise ValueError('画面参数格式无效。')
-        return cls(**{key: data[key] for key in ('resolution', 'fps', 'bitrate_mbps') if key in data})
+        return cls(**{key: data[key] for key in ('resolution', 'fps', 'bitrate_mbps', 'pen')
+                      if key in data})

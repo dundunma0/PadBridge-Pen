@@ -42,6 +42,12 @@ python3 packaging/build_deb.py
 python3 packaging/build_release.py
 ```
 
+Windows 可使用根目录的一键脚本完成依赖准备、测试、Inno Setup 引导与打包：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\package-windows.ps1
+```
+
 完整发布包必须从干净的 Git 提交构建。输出在 `dist/`：`.deb`、对应提交的源码
 压缩包和 `SHA256SUMS`。`SOURCE_DATE_EPOCH` 默认使用提交时间，以便重复构建。
 

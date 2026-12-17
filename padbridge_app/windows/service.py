@@ -83,7 +83,8 @@ def start(transport=None, address=None, display_mode=None, video=None, monitor=N
         command += ['run', '--worker-token', token, '--transport', transport,
                     '--display-mode', display_mode, '--display-position', display_position,
                     '--resolution', video.resolution,
-                    '--fps', str(video.fps), '--bitrate', str(video.bitrate_mbps)]
+                    '--fps', str(video.fps), '--bitrate', str(video.bitrate_mbps),
+                    '--pen' if getattr(video, 'pen', True) else '--no-pen']
         if target['monitor']:
             command += ['--monitor', target['monitor']]
         if transport == 'wifi':

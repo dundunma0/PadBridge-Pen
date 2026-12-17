@@ -38,6 +38,8 @@ def main():
     parser.add_argument('--force-fps', action=argparse.BooleanOptionalAction, default=None,
                         help=argparse.SUPPRESS)
     parser.add_argument('--bitrate', type=int, help='目标码率 Mbps，1～50；0 为 USB 24 / Wi-Fi 10')
+    parser.add_argument('--pen', action=argparse.BooleanOptionalAction, default=None,
+                        help='Windows 手写笔压感（Windows Ink）；--no-pen 退回鼠标兼容模式')
     parser.add_argument('--monitor', help='Windows 扩展模式的显示器名称（monitors 命令查询）')
     parser.add_argument('--display-position', choices=('left', 'right'),
                         help='新连接的副屏默认放在电脑桌面左侧或右侧')
@@ -78,7 +80,7 @@ def main():
             prepare()
         data = preferences()['video_options'] if args.command == 'start' else VideoOptions().to_dict()
         for key, value in (('resolution', args.resolution), ('fps', args.fps),
-                           ('bitrate_mbps', args.bitrate)):
+                           ('bitrate_mbps', args.bitrate), ('pen', args.pen)):
             if value is not None:
                 data[key] = value
         video = VideoOptions.from_dict(data)

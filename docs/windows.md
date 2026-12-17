@@ -120,8 +120,32 @@ NVENC 使用 P4、逐步帧内刷新和四帧码率预算，避免原生分辨�
 同一比例下的正常连接不重复执行，也不需要手动再断开一次。
 采集当前交互桌面；锁屏、安全桌面、受保护视频及某些远程/虚拟显示驱动可能无法采集。
 触控不能控制高于 PadBridge 权限等级的窗口。缩放及兼容编码路径仍使用 CPU；
-15～120 FPS 是目标值，高分辨率性能取决于机器。音频、剪贴板、键盘输入、Pencil 压感尚未实现。
+15～120 FPS 是目标值，高分辨率性能取决于机器。音频、剪贴板、键盘输入尚未实现。
 OpenDisplay TCP 协议没有加密或认证，只用于可信局域网。
+
+## 手写笔（Apple Pencil）
+
+iPad 上的 Apple Pencil 会转成 **Windows Ink 笔输入**：压感、倾角、悬停位置直接交给绘图
+软件，不需要安装任何笔驱动。实现方式是用 Windows 10 1809 起自带的合成笔设备
+（`CreateSyntheticPointerDevice` / `InjectSyntheticPointerInput`），与 Surface 触控笔走
+同一条系统输入通路。
+
+- 接收端协议：连接时 PadBridge 声明协议 v3（`welcome.pv = 3`），iPad 端才会发送
+  `pencil` / `proximity` 事件，而不是把手写笔降级成手指。
+- **画面设置 → 手写笔压感** 默认开启。关闭后只声明协议 v2，手写笔按鼠标处理
+  （兼容模式：压感失效，但照样能画线）。命令行对应 `--pen` / `--no-pen`。
+- 落笔、移动、抬笔立即转发，不经过手指手势的“等抬笔再点击”延迟，所以线条更跟手。
+- 笔在屏幕附近或刚抬起时会短暂忽略手指触控（约 0.4 秒），避免手掌压在 iPad 上误触。
+- 日志会记录实际生效的模式：`手写笔：Windows Ink 压感（welcome.pv 3，接收端 pv 3）`。
+  显示“鼠标兼容模式”说明接收端协议低于 v3，或本机无法创建合成笔设备。
+
+适用的软件是走 Windows Ink（WM_POINTER）的那些：Photoshop、Krita、CLIP STUDIO PAINT、
+Affinity Photo / Designer、OneNote、Blender、画图 3D 等。只认 Wintab 数位板驱动的老软件
+收不到压感——Windows 没有让普通程序模拟 Wintab 设备的接口，这类软件需要真实的或虚拟的
+HID 笔驱动（例如 EasyCanvas 自带的那个），PadBridge 不安装任何驱动。
+
+压感是否可用这样确认：用 PadBridge 连上 iPad，在支持 Windows Ink 的绘图软件中画一笔，
+线条粗细随力度变化即为生效；也可用“画图”等系统应用检查笔迹和悬停位置。
 
 ## 命令与数据
 
@@ -151,6 +175,16 @@ OpenDisplay TCP 协议没有加密或认证，只用于可信局域网。
 - 不将本机设置、地址、日志、截图或运行库提交到仓库。
 
 ## 测试与构建
+
+一键构建 Windows 安装包、便携 ZIP 和校验文件（复用或创建 `.venv`，先运行测试，再准备
+Inno Setup 并执行 PyInstaller）：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\package-windows.ps1
+```
+
+本机已经单独跑过测试时可用 `-SkipTests` 跳过重复测试；需要指定 Python 时传
+`-Python C:\路径\python.exe`。产物位于 `dist/`，脚本结束会列出文件大小。
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install -r requirements-windows-dev.txt

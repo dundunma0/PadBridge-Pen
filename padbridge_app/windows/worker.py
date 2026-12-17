@@ -14,12 +14,29 @@ import uuid
 from odx11 import protocol, usbmux
 from .. import network
 from ..video import VideoOptions, mirror_size
-from . import desktop, encoding, storage, transport, virtual_display
+from . import desktop, encoding, pen as pen_input, storage, transport, virtual_display
 from .input import Injector
 from .receiver_layout import LayoutHistory
 from .stream_sender import StreamSender
 
 log = logging.getLogger(__name__)
+
+
+def pen_welcome_pv(hello, video):
+    """`welcome.pv`: 3 only when both ends can carry a stylus.
+
+    A receiver told 3 stops degrading the Pencil to `touch` and sends
+    `pencil`/`proximity` instead (upstream PROTOCOL.md §6.1), so pv 3 is only
+    advertised when this build can inject pen input (Windows Ink, Win10 1809+)
+    and the user kept the option on. Otherwise pv 2 keeps the stylus usable as
+    a finger.
+    """
+    if not getattr(video, 'pen', True) or not pen_input.pointer_capable():
+        return protocol.SENDER_PV
+    receiver_pv = hello.get('pv', 1)
+    if type(receiver_pv) is not int or receiver_pv < protocol.SENDER_PV_PEN:
+        return protocol.SENDER_PV
+    return protocol.SENDER_PV_PEN
 
 
 def validate_hello(hello, expected_id=''):
@@ -93,8 +110,9 @@ def stream(sock, stopped, target, video, publish, virtual=None, layout_history=N
     reset_layout = False
     remember_layout = False
     receiver_stats = {}
+    pen_seen = [False]                 # log the first pencil sample of a session only
     try:
-        sender.send_control(protocol.welcome())
+        sender.send_control(protocol.welcome(pen_welcome_pv(hello, video)))
         while not stopped.is_set():
             sender.check()
             if read_error:
@@ -110,7 +128,7 @@ def stream(sock, stopped, target, video, publish, virtual=None, layout_history=N
                 kind = message['type']
                 if kind == 'hello':
                     hello = validate_hello(message, expected_id)
-                    sender.send_control(protocol.welcome())
+                    sender.send_control(protocol.welcome(pen_welcome_pv(hello, video)))
                     next_check = 0
                 elif kind == 'ping':
                     sender.send_control(protocol.pong(message.get('t'), round(time.time()*1000)))
@@ -121,11 +139,16 @@ def stream(sock, stopped, target, video, publish, virtual=None, layout_history=N
                                       if type(v) in (int, float) and math.isfinite(v)}
                 elif kind in ('closing', 'sleeping'):
                     raise ConnectionError('OpenDisplay 已关闭或进入休眠。')
-                elif kind in ('touch', 'scroll') and injector:
+                elif kind in ('touch', 'scroll', 'pencil', 'proximity') and injector:
+                    if kind == 'pencil' and not pen_seen[0]:
+                        pen_seen[0] = True
+                        log.info('收到手写笔事件：phase=%s pressure=%s azimuth=%s altitude=%s',
+                                 message.get('phase'), message.get('pressure'),
+                                 message.get('azimuth'), message.get('altitude'))
                     try:
                         injector.handle(message)
                     except OSError as exc:
-                        log.debug('触控未注入：%s', exc)
+                        log.debug('输入未注入：%s', exc)
             if now >= next_check:
                 if virtual:
                     panel = protocol.panel_pixels(hello)
@@ -137,7 +160,7 @@ def stream(sock, stopped, target, video, publish, virtual=None, layout_history=N
                 new_signature = (current, size, fps)
                 if new_signature != signature:
                     if injector:
-                        injector.release_all()
+                        injector.close()
                     if capture:
                         capture.close()
                         capture = None
@@ -146,7 +169,11 @@ def stream(sock, stopped, target, video, publish, virtual=None, layout_history=N
                     source = current
                     encoder = encoding.create_encoder(size, fps, video.bitrate(target['transport']))
                     capture = desktop.create_capture(source)
-                    injector = Injector(source)
+                    injector = Injector(source, pen=getattr(video, 'pen', True))
+                    log.info('手写笔：%s（welcome.pv %d，接收端 pv %s）',
+                             'Windows Ink 压感' if pen_welcome_pv(hello, video) == protocol.SENDER_PV_PEN
+                             else ('已关闭' if not getattr(video, 'pen', True) else '鼠标兼容模式'),
+                             pen_welcome_pv(hello, video), hello.get('pv', 1))
                     signature = new_signature
                     sender.send_control(protocol.encode_control({'type': 'streamConfig', 'codec': 'h264',
                                  'width': size[0], 'height': size[1], 'framesPerSecond': fps}))
@@ -219,7 +246,7 @@ def stream(sock, stopped, target, video, publish, virtual=None, layout_history=N
         reader.join(3)
         if injector:
             try:
-                injector.release_all()
+                injector.close()
             except OSError:
                 pass
         if capture:
