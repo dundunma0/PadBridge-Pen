@@ -62,9 +62,9 @@ def receiver_fps_limit(hello):
 
 
 def stream_options(hello, monitor, video):
-    receiver_fps_limit(hello)  # Validate capabilities; their FPS is diagnostic only.
+    fps = min(video.fps, receiver_fps_limit(hello))
     limits = protocol.decode_limits(hello)
-    return mirror_size(monitor.w, monitor.h, limits, video.size, video.fps), video.fps
+    return mirror_size(monitor.w, monitor.h, limits, video.size, fps), fps
 
 
 class LatestCapture:
