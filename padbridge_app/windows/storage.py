@@ -9,6 +9,7 @@ from ..paths import RUNTIME, USER_DATA
 
 STATE = RUNTIME / 'state.json'
 STOP = RUNTIME / 'stop.json'
+CALIBRATION = RUNTIME / 'pressure-calibration.json'
 LOG = USER_DATA / 'padbridge.log'
 
 

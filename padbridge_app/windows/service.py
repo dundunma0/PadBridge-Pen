@@ -85,7 +85,6 @@ def start(transport=None, address=None, display_mode=None, video=None, monitor=N
                     '--resolution', video.resolution,
                     '--fps', str(video.fps), '--bitrate', str(video.bitrate_mbps),
                     '--pen' if getattr(video, 'pen', True) else '--no-pen',
-                    '--pressure-auto' if getattr(video, 'pressure_auto', True) else '--no-pressure-auto',
                     '--pressure-low', str(getattr(video, 'pressure_low', 0.0)),
                     '--pressure-high', str(getattr(video, 'pressure_high', 1.0)),
                     '--pressure-curve', str(getattr(video, 'pressure_curve', 1.0)),
@@ -136,6 +135,16 @@ def stop():
         storage.STOP.unlink(missing_ok=True)
         virtual_display.recover()
         virtual_display.park_idle()
+
+
+def request_pressure_calibration():
+    """Ask the streaming worker to arm exactly one pressure-calibration stroke."""
+    facts = storage.read_json(storage.STATE)
+    if not storage.owned_process(facts):
+        raise RuntimeError('请先连接 iPad，再开始压感检测。')
+    request = {'token': facts['token'], 'id': uuid.uuid4().hex, 'created': time.time()}
+    storage.write_json(storage.CALIBRATION, request)
+    return request['id']
 
 
 def cleanup_idle():

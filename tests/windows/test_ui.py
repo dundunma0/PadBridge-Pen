@@ -8,6 +8,7 @@ from unittest.mock import Mock
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
 import pytest
+from PySide6.QtCore import QPointF
 from PySide6.QtWidgets import QApplication
 from padbridge_app.video import VideoOptions
 from padbridge_app.windows import desktop, ui
@@ -167,20 +168,49 @@ def test_pen_toggle_is_persisted_and_old_preferences_keep_it_enabled(window):
 
 def test_pressure_controls_roundtrip_and_are_persisted(window):
     window.video.load({'resolution': 'native', 'fps': 60})
-    assert window.video.pen_auto.isChecked()
-    assert window.video.pen_low.value() == 0
-    assert window.video.pen_high.value() == 100
-    assert window.video.pen_curve.value() == 1.0
+    assert window.video.pressure_curve.values() == (0.0, 1.0, 1.0)
     assert window.video.tilt_pressure.value() == 0
 
-    window.video.pen_auto.setChecked(False)
-    window.video.pen_low.setValue(15)
-    window.video.pen_high.setValue(85)
-    window.video.pen_curve.setValue(1.25)
+    window.video.pressure_curve.set_values(0.15, 0.85, 1.25)
     window.video.tilt_pressure.setValue(40)
-    expected = VideoOptions('native', 60, 0, True, pressure_auto=False, pressure_low=0.15,
+    expected = VideoOptions('native', 60, 0, True, pressure_low=0.15,
                             pressure_high=0.85, pressure_curve=1.25, tilt_pressure=0.4)
     assert window.video.values() == expected
     window.save_settings()
     saved = ui.save_preferences.call_args.args[0]['video_options']
     assert VideoOptions.from_dict(saved) == expected
+
+
+def test_pressure_curve_handles_edit_low_high_and_curve(window):
+    curve = window.video.pressure_curve
+    curve.resize(420, 200)
+    curve.set_values(0.2, 0.8, 1.0)
+    rect = curve._plot()
+    curve._drag = 'low'
+    curve._update_from_pointer(QPointF(rect.left() + rect.width() * 0.3, rect.bottom()))
+    assert curve.values()[0] == 0.3
+    curve._drag = 'high'
+    curve._update_from_pointer(QPointF(rect.left() + rect.width() * 0.9, rect.top()))
+    assert curve.values()[1] == 0.9
+    curve._drag = 'curve'
+    curve._update_from_pointer(QPointF(rect.left() + rect.width() * 0.5,
+                                       rect.bottom() - rect.height() * 0.25))
+    assert curve.values()[2] == 2.0
+
+
+def test_one_shot_calibration_updates_the_graph_and_persists_the_fixed_range(window, monkeypatch):
+    monkeypatch.setattr(ui.service, 'active', lambda: True)
+    facts = {
+        'pid': 77, 'state': 'streaming', 'transport': 'usb', 'display_mode': 'mirror',
+        'stream_size': [1280, 800], 'target_fps': 60,
+        'video_options': VideoOptions().to_dict(),
+        'pressure_range': {'low': 0.2, 'high': 0.8},
+        'pressure_calibration': {'id': 'cal-1', 'active': False, 'result': True,
+                                 'problem': '', 'low': 0.2, 'high': 0.8},
+    }
+    monkeypatch.setattr(ui.service, 'current_status', lambda: facts)
+    window.refresh()
+    assert window.video.pressure_curve.values()[:2] == (0.2, 0.8)
+    assert window.video.calibration_button.text() == '重新检测'
+    saved = ui.save_preferences.call_args.args[0]['video_options']
+    assert (saved['pressure_low'], saved['pressure_high']) == (0.2, 0.8)

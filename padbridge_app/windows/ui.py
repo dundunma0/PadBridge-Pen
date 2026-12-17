@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Windows Qt controller preserving the Ubuntu sidebar/cards and tray lifecycle."""
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 import json
 import logging
 from logging.handlers import RotatingFileHandler
@@ -31,6 +32,7 @@ class Window(QMainWindow):
         self.updating = True
         self.error_message = ''
         self.shown_pid = None
+        self.shown_calibration = None
         self.events = queue.Queue()
         self.pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix='padbridge-ui')
         self.tray = None
@@ -75,7 +77,8 @@ class Window(QMainWindow):
         self.connection = ConnectionPanel(self.saved, self.settings_changed, self.connect_display,
                         self.disconnect_display, self.search, lambda: self.show_page('video'),
                         lambda: os.startfile('ms-settings:display'), self.install_extension)
-        self.video = VideoPanel(self.saved['video_options'], self.settings_changed)
+        self.video = VideoPanel(self.saved['video_options'], self.settings_changed,
+                                self.start_pressure_calibration)
         self.pages = {}
         for name, widget in (('connection', self.connection.widget), ('video', self.video.widget),
                              ('about', self.about_page())):
@@ -183,6 +186,33 @@ class Window(QMainWindow):
         except (ValueError, OSError) as exc:
             self.video.notice.setText(str(exc))
 
+    def start_pressure_calibration(self):
+        try:
+            service.request_pressure_calibration()
+            self.video.notice.clear()
+            self.video.set_calibration_status(
+                '检测已开始：请在 iPad 上用 Apple Pencil 画一笔从轻到重变化明显的线。', active=True)
+        except (OSError, RuntimeError, ValueError) as exc:
+            self.video.set_calibration_status(str(exc))
+            self.video.notice.setText(str(exc))
+
+    def adopt_pressure_calibration(self, calibration):
+        if not calibration.get('result') or calibration.get('id') == self.shown_calibration:
+            return
+        try:
+            saved = preferences()
+            video = VideoOptions.from_dict(saved.get('video_options'))
+            video = replace(video, pressure_low=float(calibration['low']),
+                            pressure_high=float(calibration['high']))
+            saved['video_options'] = video.to_dict()
+            save_preferences(saved)
+        except (KeyError, TypeError, ValueError, OSError):
+            return
+        self.shown_calibration = calibration['id']
+        self.video.pressure_curve.set_values(video.pressure_low, video.pressure_high,
+                                             video.pressure_curve)
+        self.video.update_pressure_readout()
+
     def refresh(self):
         if self.busy or self.quitting:
             return
@@ -216,6 +246,31 @@ class Window(QMainWindow):
         panel.busy_label.setText('请稍候…' if self.busy or self.quitting else '')
         panel.update_visibility()
         self.video.update_visibility()
+        streaming = not self.busy and not self.quitting and facts.get('state') == 'streaming'
+        calibration = facts.get('pressure_calibration') if streaming else None
+        active = bool(isinstance(calibration, dict) and calibration.get('active'))
+        result = bool(isinstance(calibration, dict) and calibration.get('result'))
+        self.video.calibration_button.setEnabled(streaming and not active)
+        if streaming and isinstance(calibration, dict):
+            if result:
+                self.adopt_pressure_calibration(calibration)
+                self.video.set_calibration_status(
+                    f'已固定为 {calibration["low"]:.0%}–{calibration["high"]:.0%}；'
+                    '需要时可以重新检测。', result=True)
+            elif active:
+                self.video.set_calibration_status(
+                    calibration.get('problem') or
+                    '检测中：请在 iPad 上用 Apple Pencil 画一笔从轻到重变化明显的线。',
+                    active=True)
+            else:
+                self.video.set_calibration_status(
+                    '点击“开始检测”，在 iPad 上用 Apple Pencil 画一笔；结果会固定保存，不再自动变化。')
+        elif self.running:
+            self.video.set_calibration_status('等待画面连接后即可开始压感检测。')
+        else:
+            self.video.set_calibration_status(
+                '连接后点击“开始检测”，在 iPad 上用 Apple Pencil 画一笔从轻到重变化明显的线；'
+                'PadBridge 会锁定这次的压力范围，之后不再自动变化。')
         if self.tray:
             self.tray_stop.setEnabled(self.running and not self.busy)
             self.tray.setToolTip('PadBridge · ' + ('已连接' if self.running else '未连接'))
@@ -237,13 +292,7 @@ class Window(QMainWindow):
             pressure = facts.get('pressure_range')
             if isinstance(pressure, dict) and all(
                     type(pressure.get(k)) in (int, float) for k in ('low', 'high')):
-                if pressure.get('learned'):
-                    detail += (f'\n压感检测 {pressure["low"]:.0%}–{pressure["high"]:.0%}'
-                               '（自动修正下一笔生效）')
-                elif video.pressure_auto:
-                    detail += '\n压感检测：画一笔有明显轻重变化的线后自动修正'
-                else:
-                    detail += f'\n压感范围 {pressure["low"]:.0%}–{pressure["high"]:.0%}（手动）'
+                detail += f'\n压感范围 {pressure["low"]:.0%}–{pressure["high"]:.0%}（固定）'
             if panel.mode.get() == 'mirror':
                 detail += '\n保留主屏设置，iPad 等比显示'
         else:

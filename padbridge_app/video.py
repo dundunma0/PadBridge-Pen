@@ -26,8 +26,7 @@ class VideoOptions:
     fps: int = 60
     bitrate_mbps: int = 0  # 0 selects the tested transport default.
     pen: bool = True       # Windows: advertise pv 3 and inject Apple Pencil as Windows Ink
-    pressure_auto: bool = True       # learn the active raw pressure span during this session
-    pressure_low: float = 0.0        # manual raw-pressure range when auto detection is off
+    pressure_low: float = 0.0        # fixed raw-pressure range, set manually or by one calibration
     pressure_high: float = 1.0
     pressure_curve: float = 1.0      # output = input ** curve; <1 softer, >1 harder
     tilt_pressure: float = 0.0       # 0..1 extra pressure contribution from pen tilt
@@ -47,8 +46,6 @@ class VideoOptions:
             raise ValueError('码率须为 1～200 Mbps 的整数，或 0（自动）。')
         if type(self.pen) is not bool:
             raise ValueError('手写笔压感开关无效。')
-        if type(self.pressure_auto) is not bool:
-            raise ValueError('压感自动修正开关无效。')
         for name, value, low, high, label in (
                 ('pressure_low', self.pressure_low, 0.0, 0.95, '压感低端'),
                 ('pressure_high', self.pressure_high, 0.05, 1.0, '压感高端'),
@@ -78,5 +75,5 @@ class VideoOptions:
         if not isinstance(data, dict):
             raise ValueError('画面参数格式无效。')
         return cls(**{key: data[key] for key in (
-            'resolution', 'fps', 'bitrate_mbps', 'pen', 'pressure_auto', 'pressure_low',
+            'resolution', 'fps', 'bitrate_mbps', 'pen', 'pressure_low',
             'pressure_high', 'pressure_curve', 'tilt_pressure', 'touch_gesture') if key in data})

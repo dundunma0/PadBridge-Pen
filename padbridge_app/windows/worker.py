@@ -67,7 +67,7 @@ def stream_options(hello, monitor, video):
     return mirror_size(monitor.w, monitor.h, limits, video.size, video.fps), video.fps
 
 
-def stream(sock, stopped, target, video, publish, virtual=None, layout_history=None):
+def stream(sock, stopped, target, video, publish, virtual=None, layout_history=None, token=''):
     sock.settimeout(2)
     size = int.from_bytes(network._exact(sock, 4), 'big')
     if not 0 < size < protocol.MAX_INBOUND:
@@ -109,6 +109,8 @@ def stream(sock, stopped, target, video, publish, virtual=None, layout_history=N
     reset_at = None
     reset_layout = False
     remember_layout = False
+    next_calibration_check = 0.0
+    calibration_id = ''
     receiver_stats = {}
     pen_seen = [False]                 # log the first pencil sample of a session only
     try:
@@ -149,6 +151,17 @@ def stream(sock, stopped, target, video, publish, virtual=None, layout_history=N
                         injector.handle(message)
                     except OSError as exc:
                         log.debug('输入未注入：%s', exc)
+            if injector and now >= next_calibration_check:
+                next_calibration_check = now + 0.2
+                request = storage.read_json(storage.CALIBRATION)
+                if (parts := request) and parts.get('token') == token and parts.get('id'):
+                    if parts['id'] != calibration_id:
+                        calibration_id = str(parts['id'])
+                        injector.start_calibration()
+                        storage.CALIBRATION.unlink(missing_ok=True)
+                        log.info('开始一次性压感检测：请在 iPad 上画一笔有明显轻重变化的线。')
+                        publish(pressure_calibration={
+                            **injector.calibration_state(), 'id': calibration_id})
             if now >= next_check:
                 if virtual:
                     panel = protocol.panel_pixels(hello)
@@ -170,7 +183,6 @@ def stream(sock, stopped, target, video, publish, virtual=None, layout_history=N
                     encoder = encoding.create_encoder(size, fps, video.bitrate(target['transport']))
                     capture = desktop.create_capture(source)
                     injector = Injector(source, pen=getattr(video, 'pen', True), pressure={
-                        'auto': getattr(video, 'pressure_auto', True),
                         'low': getattr(video, 'pressure_low', 0.0),
                         'high': getattr(video, 'pressure_high', 1.0),
                         'curve': getattr(video, 'pressure_curve', 1.0),
@@ -202,7 +214,9 @@ def stream(sock, stopped, target, video, publish, virtual=None, layout_history=N
                         actual_fps=actual_fps, encoder_input_format=encoder.input_format,
                         capture_backend=capture.backend, receiver_stats=receiver_stats,
                         timings_ms=timings,
-                        pressure_range=injector.pressure_range() if injector else None)
+                        pressure_range=injector.pressure_range() if injector else None,
+                        pressure_calibration=({**injector.calibration_state(), 'id': calibration_id}
+                                              if injector else None))
                 next_check = time.monotonic() + 1
             if now >= next_ping:
                 sender.send_control(protocol.ping(capFps=round(sender.statistics()[0])))
@@ -328,7 +342,8 @@ def run(transport_name='usb', address='', display_mode='mirror', video=None,
                         keep_display = False
                         try:
                             with sock:
-                                keep_display = stream(sock, stopped, target, video, publish, virtual, layout_history)
+                                keep_display = stream(sock, stopped, target, video, publish, virtual,
+                                                      layout_history, token)
                         finally:
                             # A dropped Wi-Fi/USB connection must also withdraw
                             # the monitor while we wait for the next handshake.

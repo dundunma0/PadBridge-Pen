@@ -148,15 +148,15 @@ class PenInjector:
         self.failures = 0
         self._last_inject = None
         settings = pressure if isinstance(pressure, dict) else {}
-        self.pressure_auto = settings.get('auto', True) is not False
         self.pressure_low = self._setting(settings.get('low', 0.0), 0.0, 0.95, 0.0)
         self.pressure_high = self._setting(settings.get('high', 1.0), 0.05, 1.0, 1.0)
         if self.pressure_high - self.pressure_low < 0.05:
             self.pressure_low, self.pressure_high = 0.0, 1.0
         self.pressure_curve = self._setting(settings.get('curve', 1.0), 0.5, 2.0, 1.0)
         self.tilt_gain = self._setting(settings.get('tilt_pressure', 0.0), 0.0, 1.0, 0.0)
-        self._learned_low = None
-        self._learned_high = None
+        self._calibrating = False
+        self._calibration_result = None
+        self._calibration_problem = ''
         self._stroke_low = None
         self._stroke_high = None
 
@@ -187,7 +187,9 @@ class PenInjector:
         self.in_contact = self.in_range = False
         self.last_point = None
         self._last_inject = None
-        self._learned_low = self._learned_high = None
+        self._calibrating = False
+        self._calibration_result = None
+        self._calibration_problem = ''
         self._stroke_low = self._stroke_high = None
 
     # -- pacing ---------------------------------------------------------------
@@ -297,33 +299,53 @@ class PenInjector:
         self.in_contact = self.in_range = False
 
     # -- pressure response ----------------------------------------------------
-    def _active_range(self):
-        if self.pressure_auto and self._learned_low is not None:
-            return self._learned_low, self._learned_high
-        return self.pressure_low, self.pressure_high
-
     def pressure_range(self):
-        low, high = self._active_range()
-        return {'low': round(low, 4), 'high': round(high, 4),
-                'learned': self.pressure_auto and self._learned_low is not None}
+        return {'low': round(self.pressure_low, 4), 'high': round(self.pressure_high, 4)}
 
     def effective_pressure(self, raw, altitude=None):
-        low, high = self._active_range()
-        return pressure_response(raw, low, high, self.pressure_curve, altitude, self.tilt_gain)
+        return pressure_response(raw, self.pressure_low, self.pressure_high,
+                                 self.pressure_curve, altitude, self.tilt_gain)
+
+    def start_calibration(self):
+        """Arm one user-triggered calibration stroke; the result stays fixed."""
+        self._calibrating = True
+        self._calibration_result = None
+        self._calibration_problem = ''
+        self._stroke_low = self._stroke_high = None
+
+    def calibration_state(self):
+        result = self._calibration_result
+        return {
+            'active': self._calibrating,
+            'result': result is not None,
+            'problem': self._calibration_problem,
+            'low': result['low'] if result else None,
+            'high': result['high'] if result else None,
+        }
 
     def _begin_stroke(self, raw):
         self._stroke_low = self._stroke_high = raw
 
     def _observe_pressure(self, raw):
-        if self._stroke_low is None:
+        if not self._calibrating or self._stroke_low is None:
             return
         self._stroke_low = min(self._stroke_low, raw)
         self._stroke_high = max(self._stroke_high, raw)
 
     def _finish_stroke(self):
-        if (self.pressure_auto and self._stroke_low is not None and
-                self._stroke_high - self._stroke_low >= self.MIN_CALIBRATION_RANGE):
-            self._learned_low, self._learned_high = self._stroke_low, self._stroke_high
+        if self._calibrating and self._stroke_low is not None:
+            if self._stroke_high - self._stroke_low >= self.MIN_CALIBRATION_RANGE:
+                self.pressure_low, self.pressure_high = self._stroke_low, self._stroke_high
+                self._calibration_result = {
+                    'low': round(self.pressure_low, 4),
+                    'high': round(self.pressure_high, 4),
+                }
+                self._calibrating = False
+                self._calibration_problem = ''
+                log.info('压感检测完成：固定范围 %.0f%%–%.0f%%',
+                         self.pressure_low * 100, self.pressure_high * 100)
+            else:
+                self._calibration_problem = '压差不足 8%，请再画一笔轻重变化更明显的线。'
         self._stroke_low = self._stroke_high = None
 
     # -- protocol -------------------------------------------------------------
@@ -353,7 +375,8 @@ class PenInjector:
         phase = message.get('phase')
         if phase == 'down':
             self.down(point, pressure, tilt)
-            self._begin_stroke(raw)
+            if self._calibrating:
+                self._begin_stroke(raw)
         elif phase == 'move':
             if self.in_contact:
                 self._observe_pressure(raw)

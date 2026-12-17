@@ -23,6 +23,20 @@ def test_primary_is_selected_by_flag_not_enumeration_order():
     assert desktop.choose_monitor('mirror', available=[SECOND, MAIN]) == MAIN
 
 
+def test_pressure_calibration_request_targets_the_running_worker(monkeypatch, tmp_path):
+    monkeypatch.setattr(storage, 'STATE', tmp_path / 'state.json')
+    monkeypatch.setattr(storage, 'CALIBRATION', tmp_path / 'pressure.json')
+    storage.write_json(storage.STATE, {'token': 'worker-token'})
+    monkeypatch.setattr(storage, 'owned_process', lambda facts: object() if facts.get('token') else None)
+    request_id = service.request_pressure_calibration()
+    request = storage.read_json(storage.CALIBRATION)
+    assert request['id'] == request_id
+    assert request['token'] == 'worker-token'
+    monkeypatch.setattr(storage, 'owned_process', lambda facts: None)
+    with pytest.raises(RuntimeError, match='先连接'):
+        service.request_pressure_calibration()
+
+
 def test_graphics_capture_uses_exact_monitor_identity():
     outputs = [[SimpleNamespace(devicename='secondary')], [SimpleNamespace(devicename='primary')]]
     assert desktop.graphics_output(outputs, 'primary') == (1, 0)

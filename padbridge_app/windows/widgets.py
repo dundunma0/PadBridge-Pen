@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Qt equivalents of the existing GTK panels, using the same design and wording."""
-from PySide6.QtCore import QByteArray, QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
+import math
+from PySide6.QtCore import QByteArray, QPointF, QRectF, QSize, Qt, Signal
+from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (QAbstractButton, QButtonGroup, QComboBox, QDoubleSpinBox, QFrame,
                                QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton,
@@ -223,10 +224,139 @@ class ConnectionPanel:
                                '镜像直接读取主屏，保留电脑的分辨率与屏幕布局。')
 
 
+class PressureCurve(QWidget):
+    """Editable pressure response graph: low/high handles and a mid-curve handle."""
+
+    changed = Signal()
+
+    def __init__(self):
+        super().__init__()
+        self.setMinimumSize(360, 180)
+        self.setAccessibleName('压感曲线图')
+        self.setToolTip('拖动底部左右手柄调整输入压力低端/高端；拖动曲线中部手柄上下调整硬度。')
+        self.low, self.high, self.curve = 0.0, 1.0, 1.0
+        self._drag = None
+
+    def set_values(self, low, high, curve):
+        self.low = min(max(float(low), 0.0), 0.95)
+        self.high = min(max(float(high), 0.05), 1.0)
+        if self.high - self.low < 0.05:
+            self.low, self.high = 0.0, 1.0
+        self.curve = min(max(float(curve), 0.5), 2.0)
+        self.update()
+
+    def values(self):
+        return (round(self.low, 4), round(self.high, 4), round(self.curve, 2))
+
+    def _plot(self):
+        return QRectF(46, 12, max(1, self.width() - 64), max(1, self.height() - 44))
+
+    def _point(self, raw, output):
+        rect = self._plot()
+        return QPointF(rect.left() + rect.width() * raw,
+                       rect.bottom() - rect.height() * output)
+
+    def _output(self, raw):
+        normalized = min(max((raw - self.low) / max(1e-6, self.high - self.low), 0.0), 1.0)
+        return normalized ** self.curve
+
+    def paintEvent(self, _event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        rect = self._plot()
+        painter.fillRect(rect, QColor('#fbfbfe'))
+        painter.setPen(QPen(QColor('#e4e7f2'), 1))
+        for index in range(5):
+            fraction = index / 4
+            painter.drawLine(QPointF(rect.left() + rect.width() * fraction, rect.top()),
+                             QPointF(rect.left() + rect.width() * fraction, rect.bottom()))
+            painter.drawLine(QPointF(rect.left(), rect.top() + rect.height() * fraction),
+                             QPointF(rect.right(), rect.top() + rect.height() * fraction))
+        painter.setPen(QPen(QColor('#c7cbdf'), 1, Qt.PenStyle.DashLine))
+        painter.drawLine(rect.bottomLeft(), rect.topRight())
+        painter.setPen(QPen(QColor('#d5d9e5'), 1))
+        painter.drawRect(rect)
+
+        painter.save()
+        painter.setClipRect(rect)
+        painter.setPen(QPen(QColor('#6962df'), 2))
+        previous = self._point(0.0, self._output(0.0))
+        for index in range(1, 101):
+            raw = index / 100
+            point = self._point(raw, self._output(raw))
+            painter.drawLine(previous, point)
+            previous = point
+        painter.restore()
+
+        def handle(point, color):
+            painter.setPen(QPen(QColor('#ffffff'), 2))
+            painter.setBrush(QColor(color))
+            painter.drawEllipse(point, 6, 6)
+
+        handle(self._point(self.low, 0.0), '#6962df')
+        handle(self._point(self.high, 1.0), '#6962df')
+        middle = self.low + (self.high - self.low) * 0.5
+        handle(self._point(middle, 0.5 ** self.curve), '#9d96ed')
+        painter.setPen(QColor('#8a8fa8'))
+        painter.drawText(QRectF(rect.left(), rect.bottom() + 6, rect.width(), 18),
+                         Qt.AlignmentFlag.AlignHCenter, '输入压力')
+        painter.drawText(QRectF(4, rect.top(), 40, 18), Qt.AlignmentFlag.AlignLeft, '输出')
+        painter.end()
+
+    def _hit(self, position):
+        for name, point in (
+                ('low', self._point(self.low, 0.0)),
+                ('high', self._point(self.high, 1.0)),
+                ('curve', self._point(self.low + (self.high - self.low) * 0.5,
+                                      0.5 ** self.curve))):
+            if math.hypot(position.x() - point.x(), position.y() - point.y()) <= 16:
+                return name
+        return None
+
+    def _update_from_pointer(self, position):
+        rect = self._plot()
+        raw = min(max((position.x() - rect.left()) / max(1.0, rect.width()), 0.0), 1.0)
+        if self._drag == 'low':
+            self.low = min(raw, self.high - 0.05)
+        elif self._drag == 'high':
+            self.high = max(raw, self.low + 0.05)
+        elif self._drag == 'curve':
+            output = min(max((rect.bottom() - position.y()) / max(1.0, rect.height()), 0.05), 0.95)
+            self.curve = min(max(math.log(output) / math.log(0.5), 0.5), 2.0)
+        self.update()
+        self.changed.emit()
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._drag = self._hit(event.position())
+            if self._drag:
+                self._update_from_pointer(event.position())
+                event.accept()
+                return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        if self._drag:
+            self._update_from_pointer(event.position())
+            event.accept()
+            return
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        if self._drag:
+            self._update_from_pointer(event.position())
+            self._drag = None
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
+
+
 class VideoPanel:
     PRESETS = ('native', '2224x1668', '1920x1440', '1920x1200', '1600x1200', '1280x960')
 
-    def __init__(self, data, changed):
+    def __init__(self, data, changed, calibrate=None):
+        self._changed = changed
+        self._calibrate = calibrate
         self.widget, layout = page('画面设置', '未连接时可修改，连接时自动应用')
         self.controls, controls = card()
         grid = QGridLayout()
@@ -261,34 +391,39 @@ class VideoPanel:
                             '笔尖使用期间自动忽略手掌触控。关闭则手写笔按鼠标处理。')
         grid.addWidget(label('手写笔压感', 'field-label'), 5, 0)
         grid.addWidget(row(self.pen, label('Apple Pencil · Windows Ink', 'muted'), None), 5, 1)
-        self.pen_auto = Switch()
-        self.pen_auto.setAccessibleName('压感自动修正')
-        self.pen_auto.setToolTip('开启后检测本次会话实际笔画的最低/最高压力并重新映射；'
-                                 '至少画一笔有明显轻重变化的线后生效。关闭时使用下方低端/高端范围。')
-        grid.addWidget(label('压感自动修正', 'field-label'), 6, 0)
-        grid.addWidget(row(self.pen_auto, label('检测实际压力范围并自动归一化', 'muted'), None), 6, 1)
-        self.pen_low = self.decimal(0, 95, 1, 0, '压感低端', '%')
-        self.pen_high = self.decimal(5, 100, 1, 0, '压感高端', '%')
-        self.pen_low.setToolTip('原始压力低于此值时按最轻处理；自动修正尚未检测到有效笔画时也使用此范围。')
-        self.pen_high.setToolTip('原始压力高于此值时按最重处理；自动修正尚未检测到有效笔画时也使用此范围。')
-        grid.addWidget(label('压感低端 / 高端', 'field-label'), 7, 0)
-        grid.addWidget(row(self.pen_low, label('低端', 'muted'), self.pen_high,
-                           label('高端', 'muted'), None, spacing=8), 7, 1)
-        self.pen_curve = self.decimal(0.5, 2.0, 0.05, 2, '压感曲线')
-        grid.addWidget(label('压感曲线', 'field-label'), 8, 0)
-        grid.addWidget(row(self.pen_curve, label('0.50 更软 · 1.00 线性 · 2.00 更硬', 'muted'), None), 8, 1)
+        self.pressure_curve = PressureCurve()
+        self.pressure_readout = label('', 'muted')
+        curve_box = QWidget()
+        curve_layout = QVBoxLayout(curve_box)
+        curve_layout.setContentsMargins(0, 0, 0, 0)
+        curve_layout.setSpacing(4)
+        curve_layout.addWidget(self.pressure_curve)
+        curve_layout.addWidget(self.pressure_readout)
+        grid.addWidget(label('压感曲线', 'field-label'), 6, 0)
+        grid.addWidget(curve_box, 6, 1)
         self.tilt_pressure = self.decimal(0, 100, 5, 0, '倾斜压感', '%')
         self.tilt_pressure.setToolTip('0% 只把倾角传给绘画软件；调高后笔越倾斜，额外增加的压感越多。')
-        grid.addWidget(label('倾斜压感', 'field-label'), 9, 0)
+        grid.addWidget(label('倾斜压感', 'field-label'), 7, 0)
         grid.addWidget(row(self.tilt_pressure,
-                           label('0% 仅传递倾角 · 100% 最大倾斜增压', 'muted'), None), 9, 1)
+                           label('0% 仅传递倾角 · 100% 最大倾斜增压', 'muted'), None), 7, 1)
         self.touch_gesture = Choice((('scroll', '滚动'), ('zoom', '双指缩放')), 'scroll')
         self.touch_gesture.setToolTip('滚动：双指上下/左右滚动；缩放：双指上下滑动转换为 Ctrl+滚轮。'
                                       'OpenDisplay 只提供双指位移，不能读取真实捏合距离。')
-        grid.addWidget(label('双指手势', 'field-label'), 10, 0)
+        grid.addWidget(label('双指手势', 'field-label'), 8, 0)
         grid.addWidget(row(self.touch_gesture,
-                           label('滚动 · 或 Ctrl+滚轮缩放', 'muted'), None), 10, 1)
+                           label('滚动 · 或 Ctrl+滚轮缩放', 'muted'), None), 8, 1)
         layout.addWidget(self.controls)
+        self.calibration_card, calibration = card()
+        self.calibration_button = button('开始检测', calibrate or (lambda: None), 'plain')
+        if calibrate is None:
+            self.calibration_button.setEnabled(False)
+        self.calibration_status = label(
+            '连接后点击“开始检测”，在 iPad 上用 Apple Pencil 画一笔从轻到重变化明显的线；'
+            'PadBridge 会锁定这次的压力范围，之后不再自动变化。', 'hint', True)
+        calibration.addWidget(label('压感校准', 'field-label'))
+        calibration.addWidget(row(self.calibration_button, None))
+        calibration.addWidget(self.calibration_status)
+        layout.addWidget(self.calibration_card)
         self.hint = label('画面等比缩放，保留电脑显示设置；扩展屏尺寸在 Windows 显示设置中调整。', 'hint', True)
         layout.addWidget(self.hint)
         self.notice = label('', 'error', True)
@@ -296,13 +431,12 @@ class VideoPanel:
         layout.addStretch()
         self.load(data)
         self.resolution.currentIndexChanged.connect(changed)
-        for item in (self.width, self.height, self.fps, self.bitrate, self.pen_low, self.pen_high,
-                     self.pen_curve, self.tilt_pressure):
+        for item in (self.width, self.height, self.fps, self.bitrate, self.tilt_pressure):
             item.valueChanged.connect(changed)
         self.auto.toggled.connect(changed)
         self.pen.toggled.connect(changed)
-        self.pen_auto.toggled.connect(changed)
         self.touch_gesture.changed.connect(changed)
+        self.pressure_curve.changed.connect(self.pressure_changed)
 
     @staticmethod
     def spin(minimum, maximum, step, name):
@@ -336,27 +470,38 @@ class VideoPanel:
         self.auto.setChecked(video.bitrate_mbps == 0)
         self.bitrate.setValue(video.bitrate_mbps or 10)
         self.pen.setChecked(video.pen)
-        self.pen_auto.setChecked(video.pressure_auto)
-        self.pen_low.setValue(video.pressure_low * 100)
-        self.pen_high.setValue(video.pressure_high * 100)
-        self.pen_curve.setValue(video.pressure_curve)
+        self.pressure_curve.set_values(video.pressure_low, video.pressure_high, video.pressure_curve)
         self.tilt_pressure.setValue(video.tilt_pressure * 100)
         self.touch_gesture.set(video.touch_gesture)
         self.update_visibility()
+        self.update_pressure_readout()
 
     def values(self):
         value = self.resolution.currentData()
         if value == 'custom':
             value = f'{self.width.value()}x{self.height.value()}'
+        low, high, curve = self.pressure_curve.values()
         return VideoOptions(
             value, self.fps.value(), 0 if self.auto.isChecked() else self.bitrate.value(),
             self.pen.isChecked(),
-            pressure_auto=self.pen_auto.isChecked(),
-            pressure_low=round(self.pen_low.value() / 100, 4),
-            pressure_high=round(self.pen_high.value() / 100, 4),
-            pressure_curve=round(self.pen_curve.value(), 2),
+            pressure_low=low,
+            pressure_high=high,
+            pressure_curve=curve,
             tilt_pressure=round(self.tilt_pressure.value() / 100, 4),
             touch_gesture=self.touch_gesture.get())
+
+    def update_pressure_readout(self):
+        low, high, curve = self.pressure_curve.values()
+        self.pressure_readout.setText(
+            f'低端 {low:.0%} · 高端 {high:.0%} · 曲线 {curve:.2f}（0.50 更软 / 2.00 更硬）')
+
+    def pressure_changed(self):
+        self.update_pressure_readout()
+        self._changed()
+
+    def set_calibration_status(self, text, active=False, result=False):
+        self.calibration_status.setText(text)
+        self.calibration_button.setText('等待笔画…' if active else ('重新检测' if result else '开始检测'))
 
     def update_visibility(self):
         self.custom.setVisible(self.resolution.currentData() == 'custom')
