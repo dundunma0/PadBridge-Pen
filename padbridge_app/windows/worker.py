@@ -175,7 +175,7 @@ def stream(sock, stopped, target, video, publish, virtual=None, layout_history=N
                         'high': getattr(video, 'pressure_high', 1.0),
                         'curve': getattr(video, 'pressure_curve', 1.0),
                         'tilt_pressure': getattr(video, 'tilt_pressure', 0.0),
-                    })
+                    }, gesture=getattr(video, 'touch_gesture', 'scroll'))
                     log.info('手写笔：%s（welcome.pv %d，接收端 pv %s）',
                              'Windows Ink 压感' if pen_welcome_pv(hello, video) == protocol.SENDER_PV_PEN
                              else ('已关闭' if not getattr(video, 'pen', True) else '鼠标兼容模式'),

@@ -251,9 +251,9 @@ class VideoPanel:
         grid.addWidget(row(self.fps, label('FPS', 'muted'), None), 2, 1)
         self.auto = Switch()
         grid.addWidget(label('自动码率', 'field-label'), 3, 0)
-        grid.addWidget(row(self.auto, label('USB 24 · Wi-Fi 10 Mbps', 'muted'), None), 3, 1)
-        self.bitrate = self.spin(1, 50, 1, '手动码率')
-        self.manual = row(self.bitrate, label('Mbps · 1–50', 'muted'), None)
+        grid.addWidget(row(self.auto, label('USB 80 · Wi-Fi 10 Mbps', 'muted'), None), 3, 1)
+        self.bitrate = self.spin(1, 200, 1, '手动码率')
+        self.manual = row(self.bitrate, label('Mbps · 1–200', 'muted'), None)
         grid.addWidget(self.manual, 4, 1)
         self.pen = Switch()
         self.pen.setAccessibleName('手写笔压感')
@@ -282,6 +282,12 @@ class VideoPanel:
         grid.addWidget(label('倾斜压感', 'field-label'), 9, 0)
         grid.addWidget(row(self.tilt_pressure,
                            label('0% 仅传递倾角 · 100% 最大倾斜增压', 'muted'), None), 9, 1)
+        self.touch_gesture = Choice((('scroll', '滚动'), ('zoom', '双指缩放')), 'scroll')
+        self.touch_gesture.setToolTip('滚动：双指上下/左右滚动；缩放：双指上下滑动转换为 Ctrl+滚轮。'
+                                      'OpenDisplay 只提供双指位移，不能读取真实捏合距离。')
+        grid.addWidget(label('双指手势', 'field-label'), 10, 0)
+        grid.addWidget(row(self.touch_gesture,
+                           label('滚动 · 或 Ctrl+滚轮缩放', 'muted'), None), 10, 1)
         layout.addWidget(self.controls)
         self.hint = label('画面等比缩放，保留电脑显示设置；扩展屏尺寸在 Windows 显示设置中调整。', 'hint', True)
         layout.addWidget(self.hint)
@@ -296,6 +302,7 @@ class VideoPanel:
         self.auto.toggled.connect(changed)
         self.pen.toggled.connect(changed)
         self.pen_auto.toggled.connect(changed)
+        self.touch_gesture.changed.connect(changed)
 
     @staticmethod
     def spin(minimum, maximum, step, name):
@@ -334,6 +341,7 @@ class VideoPanel:
         self.pen_high.setValue(video.pressure_high * 100)
         self.pen_curve.setValue(video.pressure_curve)
         self.tilt_pressure.setValue(video.tilt_pressure * 100)
+        self.touch_gesture.set(video.touch_gesture)
         self.update_visibility()
 
     def values(self):
@@ -347,7 +355,8 @@ class VideoPanel:
             pressure_low=round(self.pen_low.value() / 100, 4),
             pressure_high=round(self.pen_high.value() / 100, 4),
             pressure_curve=round(self.pen_curve.value(), 2),
-            tilt_pressure=round(self.tilt_pressure.value() / 100, 4))
+            tilt_pressure=round(self.tilt_pressure.value() / 100, 4),
+            touch_gesture=self.touch_gesture.get())
 
     def update_visibility(self):
         self.custom.setVisible(self.resolution.currentData() == 'custom')

@@ -31,6 +31,7 @@ class VideoOptions:
     pressure_high: float = 1.0
     pressure_curve: float = 1.0      # output = input ** curve; <1 softer, >1 harder
     tilt_pressure: float = 0.0       # 0..1 extra pressure contribution from pen tilt
+    touch_gesture: str = 'scroll'    # two-finger scroll, or zoom via Ctrl+wheel
 
     def __post_init__(self):
         if self.resolution != 'native':
@@ -42,8 +43,8 @@ class VideoOptions:
                 raise ValueError('分辨率按横屏填写：320 ≤ 高 ≤ 宽 ≤ 3840；宽须为 8 的倍数，高须为偶数。')
         if type(self.fps) is not int or not 15 <= self.fps <= 120:
             raise ValueError('目标帧率须为 15～120 的整数。')
-        if type(self.bitrate_mbps) is not int or not 0 <= self.bitrate_mbps <= 50:
-            raise ValueError('码率须为 1～50 Mbps 的整数，或 0（自动）。')
+        if type(self.bitrate_mbps) is not int or not 0 <= self.bitrate_mbps <= 200:
+            raise ValueError('码率须为 1～200 Mbps 的整数，或 0（自动）。')
         if type(self.pen) is not bool:
             raise ValueError('手写笔压感开关无效。')
         if type(self.pressure_auto) is not bool:
@@ -57,13 +58,15 @@ class VideoOptions:
                 raise ValueError(f'{label}须在 {low:g}～{high:g} 之间。')
         if self.pressure_high - self.pressure_low < 0.05:
             raise ValueError('压感高端必须至少比低端高 5%。')
+        if self.touch_gesture not in ('scroll', 'zoom'):
+            raise ValueError('双指手势必须为滚动或缩放。')
 
     @property
     def size(self):
         return None if self.resolution == 'native' else tuple(map(int, self.resolution.split('x')))
 
     def bitrate(self, transport):
-        return (self.bitrate_mbps or (10 if transport == 'wifi' else 24)) * 1000
+        return (self.bitrate_mbps or (10 if transport == 'wifi' else 80)) * 1000
 
     def to_dict(self):
         return asdict(self)
@@ -76,4 +79,4 @@ class VideoOptions:
             raise ValueError('画面参数格式无效。')
         return cls(**{key: data[key] for key in (
             'resolution', 'fps', 'bitrate_mbps', 'pen', 'pressure_auto', 'pressure_low',
-            'pressure_high', 'pressure_curve', 'tilt_pressure') if key in data})
+            'pressure_high', 'pressure_curve', 'tilt_pressure', 'touch_gesture') if key in data})

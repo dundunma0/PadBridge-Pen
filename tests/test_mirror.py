@@ -120,7 +120,7 @@ class VideoOptionsTests(unittest.TestCase):
     def test_defaults_keep_existing_transport_profiles(self):
         video = VideoOptions()
         self.assertEqual((video.fps, video.size), (60, None))
-        self.assertEqual(video.bitrate('usb'), 24000)
+        self.assertEqual(video.bitrate('usb'), 80000)
         self.assertEqual(video.bitrate('wifi'), 10000)
         self.assertEqual(VideoOptions(bitrate_mbps=18).bitrate('wifi'), 18000)
 
@@ -128,7 +128,8 @@ class VideoOptionsTests(unittest.TestCase):
         for options in ({'resolution':'1921x1080'}, {'resolution':'640x481'},
                         {'resolution':'1200x1600'}, {'resolution':'9999x8888'},
                         {'resolution':'1920x1080;exit'}, {'fps':0}, {'fps':121},
-                        {'fps':True}, {'bitrate_mbps':-1}, {'bitrate_mbps':51}):
+                        {'fps':True}, {'bitrate_mbps':-1}, {'bitrate_mbps':201},
+                        {'touch_gesture':'pinch'}):
             with self.subTest(options=options), self.assertRaises(ValueError):
                 VideoOptions(**options)
 

@@ -89,7 +89,8 @@ def start(transport=None, address=None, display_mode=None, video=None, monitor=N
                     '--pressure-low', str(getattr(video, 'pressure_low', 0.0)),
                     '--pressure-high', str(getattr(video, 'pressure_high', 1.0)),
                     '--pressure-curve', str(getattr(video, 'pressure_curve', 1.0)),
-                    '--tilt-pressure', str(getattr(video, 'tilt_pressure', 0.0))]
+                    '--tilt-pressure', str(getattr(video, 'tilt_pressure', 0.0)),
+                    '--touch-gesture', getattr(video, 'touch_gesture', 'scroll')]
         if target['monitor']:
             command += ['--monitor', target['monitor']]
         if transport == 'wifi':

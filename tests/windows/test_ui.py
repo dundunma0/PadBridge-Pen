@@ -142,6 +142,20 @@ def test_custom_resolution_and_auto_bitrate_roundtrip(window):
     assert window.video.manual.isHidden()
 
 
+def test_two_finger_gesture_roundtrips_and_usb_bitrate_accepts_200(window):
+    window.video.load({'resolution': 'native', 'fps': 60})
+    assert window.video.touch_gesture.get() == 'scroll'
+    window.video.touch_gesture.set('zoom')
+    window.video.auto.setChecked(False)
+    window.video.bitrate.setValue(200)
+    values = window.video.values()
+    assert values.touch_gesture == 'zoom'
+    assert values.bitrate_mbps == 200
+    window.save_settings()
+    saved = ui.save_preferences.call_args.args[0]['video_options']
+    assert VideoOptions.from_dict(saved) == values
+
+
 def test_pen_toggle_is_persisted_and_old_preferences_keep_it_enabled(window):
     window.video.load({'resolution': 'native', 'fps': 60})
     assert window.video.pen.isChecked()

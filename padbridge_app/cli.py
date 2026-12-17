@@ -37,7 +37,7 @@ def main():
     # always uses the selected target, so these no longer change behavior.
     parser.add_argument('--force-fps', action=argparse.BooleanOptionalAction, default=None,
                         help=argparse.SUPPRESS)
-    parser.add_argument('--bitrate', type=int, help='目标码率 Mbps，1～50；0 为 USB 24 / Wi-Fi 10')
+    parser.add_argument('--bitrate', type=int, help='目标码率 Mbps，1～200；0 为 USB 80 / Wi-Fi 10')
     parser.add_argument('--pen', action=argparse.BooleanOptionalAction, default=None,
                         help='Windows 手写笔压感（Windows Ink）；--no-pen 退回鼠标兼容模式')
     parser.add_argument('--pressure-auto', action=argparse.BooleanOptionalAction, default=None,
@@ -46,6 +46,8 @@ def main():
     parser.add_argument('--pressure-high', type=float, help='手动压感高端，0.05～1')
     parser.add_argument('--pressure-curve', type=float, help='压感曲线，0.5 更软～2 更硬，默认 1')
     parser.add_argument('--tilt-pressure', type=float, help='倾斜压感增量，0～1，默认 0')
+    parser.add_argument('--touch-gesture', choices=('scroll', 'zoom'),
+                        help='双指手势：scroll 滚动，zoom 用 Ctrl+滚轮缩放')
     parser.add_argument('--monitor', help='Windows 扩展模式的显示器名称（monitors 命令查询）')
     parser.add_argument('--display-position', choices=('left', 'right'),
                         help='新连接的副屏默认放在电脑桌面左侧或右侧')
@@ -91,7 +93,8 @@ def main():
                            ('pressure_low', args.pressure_low),
                            ('pressure_high', args.pressure_high),
                            ('pressure_curve', args.pressure_curve),
-                           ('tilt_pressure', args.tilt_pressure)):
+                           ('tilt_pressure', args.tilt_pressure),
+                           ('touch_gesture', args.touch_gesture)):
             if value is not None:
                 data[key] = value
         video = VideoOptions.from_dict(data)

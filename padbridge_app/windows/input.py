@@ -32,6 +32,8 @@ POINTER_ACTION_RELEASE = {BUTTON_LEFT: 0x0004, BUTTON_RIGHT: 0x0010}
 MOVE_ABSOLUTE = 0xC001
 X_BUTTON, Y_BUTTON = 76, 77
 X_VIRTUAL, Y_VIRTUAL = 78, 79
+VK_CONTROL = 0x11
+KEYEVENTF_KEYUP = 0x0002
 
 
 class MouseInput(ct.Structure):
@@ -52,7 +54,7 @@ class Injector:
     # palms land before the Pencil does and stay after it lifts.
     PEN_GRACE_S = 0.4
 
-    def __init__(self, geometry, pen=True, clock=time.monotonic, pressure=None):
+    def __init__(self, geometry, pen=True, clock=time.monotonic, pressure=None, gesture='scroll'):
         self.geometry = geometry
         self.clock = clock
         self.gesture = TouchGesture(8, 0.6)
@@ -60,6 +62,11 @@ class Injector:
         self.user = ct.WinDLL('user32', use_last_error=True)
         self.user.SendInput.argtypes = [wt.UINT, ct.POINTER(Input), ct.c_int]
         self.user.SendInput.restype = wt.UINT
+        self.user.keybd_event.argtypes = [wt.BYTE, wt.BYTE, wt.DWORD, ct.c_size_t]
+        self.user.keybd_event.restype = None
+        self.user.GetAsyncKeyState.argtypes = [ct.c_int]
+        self.user.GetAsyncKeyState.restype = ct.c_short
+        self.gesture_mode = gesture if gesture in ('scroll', 'zoom') else 'scroll'
         self.pen = (pen_input.PenInjector(geometry, clock, pressure)
                     if pen and pen_input.pointer_capable() else None)
         self.pen_until = 0.0
@@ -84,6 +91,23 @@ class Injector:
 
     def _release(self, button):
         self._send(POINTER_ACTION_RELEASE[button])
+
+    def _ctrl_held(self):
+        return bool(self.user.GetAsyncKeyState(VK_CONTROL) & 0x8000)
+
+    def _send_scroll(self, buttons, zoom=False):
+        if not buttons:
+            return
+        added_ctrl = zoom and not self._ctrl_held()
+        if added_ctrl:
+            self.user.keybd_event(VK_CONTROL, 0, 0, 0)
+        try:
+            for button in buttons:
+                self._send(0x0800 if button in (4, 5) else 0x1000,
+                           data=120 if button in (4, 7) else -120)
+        finally:
+            if added_ctrl:
+                self.user.keybd_event(VK_CONTROL, 0, KEYEVENTF_KEYUP, 0)
 
     def _actions(self, actions):
         for kind, arg in actions:
@@ -175,9 +199,13 @@ class Injector:
             dx, dy = message.get('dx', 0), message.get('dy', 0)
             if not all(finite(v) and abs(v) <= 10000 for v in (dx, dy)):
                 return
-            for button in self.scroll.feed(dx, dy):
-                self._send(0x0800 if button in (4, 5) else 0x1000,
-                           data=120 if button in (4, 7) else -120)
+            if self.gesture_mode == 'zoom':
+                # OpenDisplay exposes a two-finger delta, not finger separation.
+                # In zoom mode vertical travel becomes Ctrl+wheel, which most
+                # painting and document apps treat as zoom.
+                self._send_scroll(self.scroll.feed(0, dy), zoom=True)
+            else:
+                self._send_scroll(self.scroll.feed(dx, dy))
 
     def release_all(self):
         self._actions(self.gesture.reset())

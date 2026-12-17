@@ -197,6 +197,21 @@ def test_pressure_profile_roundtrips_and_validates_bounds():
             VideoOptions(**changes)
 
 
+def test_zoom_mode_turns_two_finger_vertical_travel_into_wheel_events():
+    injector = pointer_input.Injector(GEOM, pen=False, gesture='zoom')
+    sent = []
+    injector._send = lambda flags, **kwargs: sent.append((flags, kwargs.get('data')))
+    injector._ctrl_held = lambda: True
+    injector.scroll.step = 10
+    injector.handle({'type': 'scroll', 'dx': 500, 'dy': 10})
+    assert sent == [(0x0800, 120)]
+    sent.clear()
+    injector.handle({'type': 'scroll', 'dx': -500, 'dy': -10})
+    assert sent == [(0x0800, -120)]
+    with pytest.raises(ValueError, match='双指手势'):
+        VideoOptions(touch_gesture='pinch')
+
+
 def test_pencil_keeps_finger_touches_out_while_it_is_in_use():
     injector = pointer_input.Injector(GEOM, pen=False)
     injector._send = lambda *args, **kwargs: None

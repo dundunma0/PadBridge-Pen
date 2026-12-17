@@ -7,7 +7,7 @@ iPad 端使用 [OpenDisplay](https://apps.apple.com/app/id6780264891)（Philip P
 > **来源说明**：本仓库是基于 [LittleChen12/Pad_Bridge](https://github.com/LittleChen12/Pad_Bridge)
 > 的独立衍生版本，不向上游推送改动。上游基线、修改清单和许可证见 [SOURCE.md](SOURCE.md)。
 > 本仓库新增 Windows Apple Pencil 压感、相关设置开关与一键打包脚本。
-> 下方 0.3.4 下载链接指向上游发布页；本仓库 0.3.8 Windows 包使用
+> 下方 0.3.4 下载链接指向上游发布页；本仓库 0.3.9 Windows 包使用
 > `powershell -NoProfile -ExecutionPolicy Bypass -File .\package-windows.ps1` 构建。
 
 [下载最新版本](https://github.com/LittleChen12/Pad_Bridge/releases/latest) ·
@@ -90,14 +90,14 @@ Wi-Fi 需要同一局域网，并允许 OpenDisplay 的“本地网络”权限�
 
 ### 画面参数
 
-“画面设置”提供预设 / 自定义分辨率、Windows 15～120 FPS / Ubuntu 15～60 FPS、1～50 Mbps 或自动码率。
+“画面设置”提供预设 / 自定义分辨率、Windows 15～120 FPS / Ubuntu 15～60 FPS、1～200 Mbps 或自动码率。
 Windows 按用户设置的目标帧率发送，设置 120 就发送 120，不需要额外开关；实际显示刷新率由 iPad 决定。
 参数在下次连接时应用并保存。
 
 - 自动原生：扩展使用 iPad 原生尺寸；镜像尽量使用主屏原始尺寸。
 - 自定义分辨率按横屏填写，宽是 8 的倍数，高是偶数，范围 320～3840。
   扩展时设定虚拟屏大小；镜像时作为等比缩放的上限，不修改电脑主屏。
-- 自动码率：USB 24 Mbps；Wi-Fi 10 Mbps。码率、帧率都是目标值，实际受内容和设备限制。
+- 自动码率：USB 80 Mbps；Wi-Fi 10 Mbps。码率、帧率都是目标值，实际受内容和设备限制。
 - 镜像会遵守接收端解码尺寸和吞吐上限；必要时只缩放传输的视频。
 - 保持持续采集，不做静止画面自动降帧。
 - 状态卡显示最近两秒的实际发送 FPS；目标帧率仍在画面设置中，网络波动可能使实际值降低。
