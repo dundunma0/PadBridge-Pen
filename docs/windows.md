@@ -107,9 +107,9 @@ Bonjour 发现由 Python zeroconf 实现，不依赖 Avahi / D-Bus。网络阻�
 同时可在任务计划程序中删除 `PadBridgeDisplayControl` 文件夹下的两个任务。
 Windows 虚拟显示的驱动接口参见 [Microsoft IDD 文档](https://learn.microsoft.com/en-us/windows-hardware/drivers/display/indirect-display-driver-model-overview)。
 
-若检测到其他软件管理的 `Virtual Display Driver`，安装器会中止扩展组件配置并保留现有显示
-设置。此时可取消安装器，再执行 `padbridge-<版本>-windows-x64-setup.exe /APPLICATIONONLY=1`
-只安装主程序；自动扩展副屏需先停用或卸载冲突的虚拟显示驱动。
+若检测到其他软件管理的 `Virtual Display Driver`，安装器不会覆盖或停用该驱动，而是询问
+是否继续仅安装主程序；选择“是”即可完成主程序安装并在完成页看到“扩展组件已跳过”的提示。
+静默安装会自动采用同一模式。需要自动扩展副屏时，先处理驱动冲突，再重新运行安装器配置组件。
 
 优先使用 Windows Graphics Capture（含光标），仅处理最新帧；接口不可用时回退 GDI。
 每次建立采集会话时重新枚举图形适配器和显示输出，避免断线重建虚拟屏后使用旧设备列表而退回慢速采集。

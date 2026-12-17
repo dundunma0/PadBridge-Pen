@@ -70,8 +70,12 @@ en.DownloadDescription=Setup is downloading the required USB component from Appl
 zh.DownloadDescription=安装器正在从 Apple 官方下载所需 USB 组件，无需另行下载或操作。
 en.ComponentsError=Component setup did not finish. Click Back and Install to retry. Details:
 zh.ComponentsError=组件配置未完成，请点击“上一步”后重新安装。详细信息：
-en.ComponentsConflict=Another application owns the Virtual Display Driver. Resolve this conflict before retrying; existing display settings have been preserved.
-zh.ComponentsConflict=检测到其他软件管理的 Virtual Display Driver，请处理该驱动后重试。现有显示配置已保留。
+en.ComponentsConflict=Another application owns the Virtual Display Driver. Setup was cancelled without changing existing display settings.
+zh.ComponentsConflict=检测到其他软件管理的 Virtual Display Driver，已取消安装，现有显示配置保持不变。
+en.ComponentsConflictContinue=Another application owns the Virtual Display Driver. Continue installing PadBridge without automatic extended-display component setup? Existing display drivers and settings will be preserved.
+zh.ComponentsConflictContinue=检测到其他软件管理的 Virtual Display Driver。是否继续仅安装 PadBridge 主程序？现有虚拟显示驱动和显示设置都会保留，自动扩展副屏暂不启用。
+en.ComponentsSkipped=PadBridge was installed without configuring the USB / extended-display components because another application owns the Virtual Display Driver. Existing display settings were preserved. After resolving the conflict, run Setup again to configure the components.
+zh.ComponentsSkipped=由于其他软件正在管理 Virtual Display Driver，本次仅安装了 PadBridge 主程序，未配置 USB/扩展屏幕组件，现有显示设置已保留。处理驱动冲突后，可重新运行安装器配置组件。
 en.ComponentsMemo=USB and extended-display components: automatically detect, install and verify. If USB support is missing, Setup downloads it from Apple (about 39 MB). Allow Windows administrator / driver confirmation when prompted.
 zh.ComponentsMemo=USB 与扩展屏幕组件：自动检测、安装并验证。缺少 USB 支持时由安装器从 Apple 官方下载（约 39 MB）。首次配置请允许 Windows 管理员及驱动发布者确认。
 en.ApplicationOnly=Application-only deployment was explicitly selected on the command line. USB and extended-display components will not be configured.
@@ -80,7 +84,7 @@ zh.ApplicationOnly=命令行已明确选择仅部署主程序，本次不会配�
 [Code]
 var
   DownloadPage: TDownloadWizardPage;
-  ComponentsExtracted, ComponentsDone, ComponentRestart: Boolean;
+  ComponentsExtracted, ComponentsDone, ComponentsSkipped, ComponentRestart: Boolean;
 
 procedure InitializeWizard;
 begin
@@ -132,8 +136,14 @@ begin
       RaiseException(SysErrorMessage(ExitCode));
     if (ExitCode <> 0) or not FileExists(Report) then
       RaiseException(GetIniString('components', 'error', 'Component check failed.', Report));
-    if GetIniString('components', 'display', '', Report) = 'conflict' then
-      RaiseException(CustomMessage('ComponentsConflict'));
+    if GetIniString('components', 'display', '', Report) = 'conflict' then begin
+      if (not WizardSilent) and
+         (MsgBox(CustomMessage('ComponentsConflictContinue'), mbConfirmation, MB_YESNO) <> IDYES) then
+        RaiseException(CustomMessage('ComponentsConflict'));
+      ComponentsSkipped := True;
+      ComponentsDone := True;
+      exit;
+    end;
     if (GetIniString('components', 'apple', '', Report) = 'ready') and
        (GetIniString('components', 'display', '', Report) = 'ready') then begin
       ComponentsDone := True;
@@ -177,6 +187,15 @@ begin
   except
     Result := CustomMessage('ComponentsError') + #13#10 + GetExceptionMessage;
     Log(Result);
+  end;
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if (CurStep = ssPostInstall) and ComponentsSkipped then begin
+    WizardForm.FinishedLabel.Caption := WizardForm.FinishedLabel.Caption + #13#10#13#10 +
+      CustomMessage('ComponentsSkipped');
+    Log(CustomMessage('ComponentsSkipped'));
   end;
 end;
 
