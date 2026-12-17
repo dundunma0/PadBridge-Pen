@@ -87,14 +87,18 @@ def test_pen_phases_produce_down_update_up_with_pressure():
                      'pressure': 1.0, 'azimuth': 0.0, 'altitude': math.pi / 2})
     injector.handle({'type': 'pencil', 'phase': 'up', 'x': 0.6, 'y': 0.5, 'pressure': 0.0})
     flags = [call.flags for call in injector.calls]
-    assert flags[0] & pen_input.POINTER_FLAG_DOWN
-    assert flags[0] & pen_input.POINTER_FLAG_INCONTACT
-    assert flags[1] & pen_input.POINTER_FLAG_UPDATE
+    # OpenDisplay can begin with DOWN; the injector first enters range with a
+    # hover frame, otherwise Windows rejects the following UPDATE/UP.
+    assert flags[0] & pen_input.POINTER_FLAG_INRANGE
+    assert not flags[0] & pen_input.POINTER_FLAG_INCONTACT
+    assert flags[1] & pen_input.POINTER_FLAG_DOWN
     assert flags[1] & pen_input.POINTER_FLAG_INCONTACT
-    assert flags[2] & pen_input.POINTER_FLAG_UP
-    assert not flags[2] & pen_input.POINTER_FLAG_INCONTACT
-    assert [call.pressure for call in injector.calls] == [512, 1024, 0]
-    assert injector.calls[0].point == (100 + 500, 50 + 250)
+    assert flags[2] & pen_input.POINTER_FLAG_UPDATE
+    assert flags[2] & pen_input.POINTER_FLAG_INCONTACT
+    assert flags[3] & pen_input.POINTER_FLAG_UP
+    assert not flags[3] & pen_input.POINTER_FLAG_INCONTACT
+    assert [call.pressure for call in injector.calls] == [0, 512, 1024, 0]
+    assert injector.calls[1].point == (100 + 500, 50 + 250)
 
 
 def test_hover_and_proximity_keep_the_pen_in_range_without_pressing():

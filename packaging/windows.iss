@@ -5,10 +5,10 @@
 AppId=LittleChen12.PadBridge
 AppName=PadBridge
 AppVersion={#AppVersion}
-AppPublisher=LittleChen12
-AppPublisherURL=https://github.com/LittleChen12/Pad_Bridge
-AppSupportURL=https://github.com/LittleChen12/Pad_Bridge/issues
-AppUpdatesURL=https://github.com/LittleChen12/Pad_Bridge/releases/latest
+AppPublisher=dundunma0 (based on LittleChen12/Pad_Bridge)
+AppPublisherURL=https://github.com/dundunma0/PadBridge-Pen
+AppSupportURL=https://github.com/dundunma0/PadBridge-Pen/issues
+AppUpdatesURL=https://github.com/dundunma0/PadBridge-Pen/releases/latest
 DefaultDirName={localappdata}\Programs\PadBridge
 DefaultGroupName=PadBridge
 PrivilegesRequired=lowest

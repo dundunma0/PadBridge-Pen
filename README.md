@@ -7,7 +7,7 @@ iPad 端使用 [OpenDisplay](https://apps.apple.com/app/id6780264891)（Philip P
 > **来源说明**：本仓库是基于 [LittleChen12/Pad_Bridge](https://github.com/LittleChen12/Pad_Bridge)
 > 的独立衍生版本，不向上游推送改动。上游基线、修改清单和许可证见 [SOURCE.md](SOURCE.md)。
 > 本仓库新增 Windows Apple Pencil 压感、相关设置开关与一键打包脚本。
-> 下方 0.3.4 下载链接指向上游发布页；本仓库 0.3.5 Windows 包使用
+> 下方 0.3.4 下载链接指向上游发布页；本仓库 0.3.6 Windows 包使用
 > `powershell -NoProfile -ExecutionPolicy Bypass -File .\package-windows.ps1` 构建。
 
 [下载最新版本](https://github.com/LittleChen12/Pad_Bridge/releases/latest) ·

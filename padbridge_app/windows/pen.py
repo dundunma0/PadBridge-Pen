@@ -105,6 +105,13 @@ def pen_mask(flags):
 class PenInjector:
     """Maps OpenDisplay pen messages onto one synthetic Windows pen device."""
 
+    # The synthetic pointer pipeline is asynchronous: a second frame submitted
+    # immediately after the first one can be rejected with error 87. Keep
+    # contact updates at least one frame apart, and allow a little more time
+    # for the first in-range -> contact transition.
+    MIN_FRAME_INTERVAL_S = 0.02
+    ENTER_DELAY_S = 0.025
+
     def __init__(self, geometry, clock=time.monotonic):
         self.geometry = geometry
         self.clock = clock
@@ -122,6 +129,7 @@ class PenInjector:
         self.frame = 0
         self.last_point = None
         self.failures = 0
+        self._last_inject = None
 
     # -- device ---------------------------------------------------------------
     def open(self):
@@ -143,6 +151,26 @@ class PenInjector:
         self.device = None
         self.in_contact = self.in_range = False
         self.last_point = None
+        self._last_inject = None
+
+    # -- pacing ---------------------------------------------------------------
+    def _wait(self, seconds):
+        deadline = time.monotonic() + seconds
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return
+            time.sleep(remaining)
+
+    def _ready(self):
+        return (self._last_inject is None or
+                time.monotonic() - self._last_inject >= self.MIN_FRAME_INTERVAL_S)
+
+    def _wait_until_ready(self):
+        if self._last_inject is not None:
+            remaining = self.MIN_FRAME_INTERVAL_S - (time.monotonic() - self._last_inject)
+            if remaining > 0:
+                self._wait(remaining)
 
     # -- geometry -------------------------------------------------------------
     def to_screen(self, x, y):
@@ -174,8 +202,18 @@ class PenInjector:
         pen.tiltY = int(tilt[1]) if in_contact else 0
         if not self.user.InjectSyntheticPointerInput(ct.c_void_p(self.device), ct.byref(info), 1):
             raise OSError(ct.get_last_error(), 'Windows 拒绝了笔输入注入')
+        self._last_inject = time.monotonic()
 
     def down(self, point, pressure, tilt):
+        # OpenDisplay may start with `pencil down` without a `proximity`
+        # enter event. Windows accepts that first DOWN but rejects the
+        # following UPDATE/UP with error 87, so establish the in-range
+        # state ourselves before the first contact.
+        if not self.in_range:
+            self.hover(point, tilt)
+            self._wait(self.ENTER_DELAY_S)
+        else:
+            self._wait_until_ready()
         self._inject(POINTER_FLAG_DOWN | POINTER_FLAG_INRANGE | POINTER_FLAG_INCONTACT,
                      point, pressure, tilt)
         self.in_contact = self.in_range = True
@@ -183,13 +221,22 @@ class PenInjector:
 
     def move(self, point, pressure, tilt):
         if not self.in_contact:                      # a hover move: in range, not pressed
-            self.hover(point, tilt)
+            if self._ready():
+                self.hover(point, tilt)
+            else:
+                self.last_point = point
+            return
+        if not self._ready():
+            # Coalesce high-rate samples: the next ready sample carries the
+            # latest position and pressure, instead of queueing stale moves.
+            self.last_point = point
             return
         self._inject(POINTER_FLAG_UPDATE | POINTER_FLAG_INRANGE | POINTER_FLAG_INCONTACT,
                      point, pressure, tilt)
         self.last_point = point
 
     def hover(self, point, tilt):
+        self._wait_until_ready()
         self._inject(POINTER_FLAG_INRANGE | POINTER_FLAG_UPDATE, point, 0, (0, 0))
         self.in_range = True
         self.last_point = point
@@ -198,6 +245,7 @@ class PenInjector:
         if not self.in_contact:
             self.leave(point, tilt)
             return
+        self._wait_until_ready()
         self._inject(POINTER_FLAG_UP | POINTER_FLAG_INRANGE, point, 0, (0, 0))
         self.in_contact = False
         self.last_point = point
@@ -207,6 +255,7 @@ class PenInjector:
         if self.in_contact:
             self.up(point or (0, 0), tilt)
         if point is not None and self.in_range:
+            self._wait_until_ready()
             self._inject(POINTER_FLAG_UPDATE, point, 0, (0, 0))
         self.in_contact = self.in_range = False
 
