@@ -12,6 +12,9 @@ class Encoder:
         import av
         self.av = av
         self.name, self.size, self.fps = name, size, fps
+        self.preset = 'p1' if fps >= 90 else 'p4'
+        self.scale_threads = 8 if fps >= 90 else 4
+        self.scale_interpolation = 'FAST_BILINEAR' if fps >= 90 else None
         self.input_format = input_format or ('bgra' if name == 'h264_nvenc' else 'yuv420p')
         self.normalizer = Normaliser()
         self.count = 0
@@ -30,7 +33,7 @@ class Encoder:
             # distributes that work, while an explicit receiver kf still forces
             # a real IDR. VBV is a rate-control budget, not a queued frame buffer;
             # delay=0, no lookahead and no B-frames retain immediate output.
-            ctx.options = {'preset': 'p4', 'tune': 'ull', 'zerolatency': '1',
+            ctx.options = {'preset': self.preset, 'tune': 'ull', 'zerolatency': '1',
                            'rc': 'cbr', 'forced-idr': '1', 'delay': '0', 'rc-lookahead': '0',
                            'intra-refresh': '1',
                            'profile': 'high',
@@ -46,7 +49,10 @@ class Encoder:
     def encode(self, frame):
         # NVENC accepts the captured BGRA raster directly and converts to 4:2:0
         # on the GPU. CPU conversion is only needed for the compatibility path.
-        frame = frame.reformat(width=self.size[0], height=self.size[1], format=self.input_format, threads=4)
+        if (frame.width, frame.height) != self.size or frame.format.name != self.input_format:
+            frame = frame.reformat(width=self.size[0], height=self.size[1],
+                                   format=self.input_format, threads=self.scale_threads,
+                                   interpolation=self.scale_interpolation)
         frame.pts, frame.time_base = self.count, Fraction(1, self.fps)
         self.count += 1
         if self.force_keyframe:

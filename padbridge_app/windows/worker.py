@@ -67,6 +67,46 @@ def stream_options(hello, monitor, video):
     return mirror_size(monitor.w, monitor.h, limits, video.size, video.fps), video.fps
 
 
+class LatestCapture:
+    """Capture on its own thread and keep only the newest frame for encoding."""
+
+    def __init__(self, capture):
+        self.capture = capture
+        self.frame = None
+        self.frame_lock = threading.Lock()
+        self.stopped = threading.Event()
+        self.error = None
+        self.thread = threading.Thread(target=self._run, name='padbridge-capture', daemon=True)
+        self.thread.start()
+
+    def _run(self):
+        try:
+            while not self.stopped.is_set():
+                started = time.perf_counter()
+                pixels = self.capture.grab()
+                grab_ms = (time.perf_counter() - started) * 1000
+                if not isinstance(pixels, (bytes, bytearray, memoryview)):
+                    pixels = pixels.copy()      # camera buffers are reused after grab()
+                item = (pixels, round(time.time() * 1000), grab_ms)
+                with self.frame_lock:
+                    self.frame = item
+        except BaseException as exc:
+            self.error = exc
+            self.stopped.set()
+
+    def latest(self):
+        if self.error is not None:
+            raise self.error
+        with self.frame_lock:
+            item, self.frame = self.frame, None
+        return item
+
+    def close(self):
+        self.stopped.set()
+        self.thread.join(timeout=2)
+        self.capture.close()
+
+
 def stream(sock, stopped, target, video, publish, virtual=None, layout_history=None, token=''):
     sock.settimeout(2)
     size = int.from_bytes(network._exact(sock, 4), 'big')
@@ -101,7 +141,7 @@ def stream(sock, stopped, target, video, publish, virtual=None, layout_history=N
     reader = threading.Thread(target=receive, name='padbridge-receiver', daemon=True)
     reader.start()
     sender = StreamSender(sock, stopped)
-    encoder = capture = injector = None
+    encoder = capture = capture_reader = injector = None
     source = signature = None
     next_frame = next_check = next_ping = 0.0
     first_frame = None
@@ -174,7 +214,11 @@ def stream(sock, stopped, target, video, publish, virtual=None, layout_history=N
                 if new_signature != signature:
                     if injector:
                         injector.close()
-                    if capture:
+                    if capture_reader:
+                        capture_reader.close()
+                        capture_reader = None
+                        capture = None
+                    elif capture:
                         capture.close()
                         capture = None
                     if encoder:
@@ -182,6 +226,8 @@ def stream(sock, stopped, target, video, publish, virtual=None, layout_history=N
                     source = current
                     encoder = encoding.create_encoder(size, fps, video.bitrate(target['transport']))
                     capture = desktop.create_capture(source)
+                    if fps >= 90:
+                        capture_reader = LatestCapture(capture)
                     injector = Injector(source, pen=getattr(video, 'pen', True), pressure={
                         'low': getattr(video, 'pressure_low', 0.0),
                         'high': getattr(video, 'pressure_high', 1.0),
@@ -192,6 +238,8 @@ def stream(sock, stopped, target, video, publish, virtual=None, layout_history=N
                              'Windows Ink 压感' if pen_welcome_pv(hello, video) == protocol.SENDER_PV_PEN
                              else ('已关闭' if not getattr(video, 'pen', True) else '鼠标兼容模式'),
                              pen_welcome_pv(hello, video), hello.get('pv', 1))
+                    log.info('目标发送 %d FPS；接收端显示上限 %d FPS；采集刷新率 %s Hz',
+                             fps, receiver_fps_limit(hello), desktop.refresh_rate(source.name))
                     signature = new_signature
                     sender.send_control(protocol.encode_control({'type': 'streamConfig', 'codec': 'h264',
                                  'width': size[0], 'height': size[1], 'framesPerSecond': fps}))
@@ -245,9 +293,18 @@ def stream(sock, stopped, target, video, publish, virtual=None, layout_history=N
                 time.sleep(min(next_frame-now, 0.005))
                 continue
             with sender.frame_slot() as submit:
-                captured = round(time.time()*1000)
                 capture_started = time.perf_counter()
-                pixels = capture.grab()
+                if capture_reader:
+                    item = capture_reader.latest()
+                    if item is None:
+                        time.sleep(0.001)
+                        continue
+                    pixels, captured, grab_ms = item
+                    capture_started -= grab_ms / 1000
+                else:
+                    captured = round(time.time()*1000)
+                    pixels = capture.grab()
+                    grab_ms = (time.perf_counter() - capture_started) * 1000
                 encode_started = time.perf_counter()
                 encoded = encoder.encode_bgra(pixels, source.w, source.h)
                 encoded_at = time.perf_counter()
@@ -270,7 +327,9 @@ def stream(sock, stopped, target, video, publish, virtual=None, layout_history=N
                 injector.close()
             except OSError:
                 pass
-        if capture:
+        if capture_reader:
+            capture_reader.close()
+        elif capture:
             capture.close()
         if encoder:
             encoder.close()

@@ -176,6 +176,13 @@ class Injector:
     def pressure_range(self):
         return self.pen.pressure_range() if self.pen is not None else None
 
+    def start_calibration(self):
+        if self.pen is not None:
+            self.pen.start_calibration()
+
+    def calibration_state(self):
+        return self.pen.calibration_state() if self.pen is not None else None
+
     # -- protocol -------------------------------------------------------------
     def handle(self, message):
         def finite(v):

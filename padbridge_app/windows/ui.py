@@ -289,6 +289,11 @@ class Window(QMainWindow):
             refresh = facts.get('display_refresh_hz')
             if refresh and refresh < facts.get('target_fps', 60):
                 detail += f'\n采集屏幕为 {refresh} Hz，新画面更新受该刷新率限制'
+            receiver_max = facts.get('receiver_max_fps')
+            if (isinstance(receiver_max, (int, float)) and
+                    receiver_max < facts.get('target_fps', 60)):
+                detail += (f'\niPad 接收端显示上限 {receiver_max:g} FPS；'
+                           '请把 OpenDisplay 更新到 1.32.0 或更高，并确认设备支持 ProMotion')
             pressure = facts.get('pressure_range')
             if isinstance(pressure, dict) and all(
                     type(pressure.get(k)) in (int, float) for k in ('low', 'high')):

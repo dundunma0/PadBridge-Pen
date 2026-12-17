@@ -121,6 +121,18 @@ def test_pressure_calibration_rejects_a_flat_stroke_and_waits_for_another():
     assert injector.pressure_range() == {'low': 0.0, 'high': 1.0}
 
 
+def test_injector_forwards_pressure_calibration_to_the_pen_device():
+    injector = pointer_input.Injector(GEOM, pen=False)
+    injector.pen = RecordingPen()
+    injector.start_calibration()
+    assert injector.calibration_state()['active'] is True
+    injector.handle({'type': 'pencil', 'phase': 'down', 'x': 0.2, 'y': 0.5, 'pressure': 0.2})
+    injector.handle({'type': 'pencil', 'phase': 'move', 'x': 0.3, 'y': 0.5, 'pressure': 0.6})
+    injector.handle({'type': 'pencil', 'phase': 'up', 'x': 0.3, 'y': 0.5, 'pressure': 0.0})
+    assert injector.calibration_state()['result'] is True
+    assert injector.pressure_range() == {'low': 0.2, 'high': 0.6}
+
+
 def test_manual_pressure_profile_and_tilt_boost_change_injected_pressure():
     manual = RecordingPen(pressure={
         'auto': False, 'low': 0.2, 'high': 0.8, 'curve': 2.0, 'tilt_pressure': 0.0})
