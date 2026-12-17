@@ -26,6 +26,11 @@ class VideoOptions:
     fps: int = 60
     bitrate_mbps: int = 0  # 0 selects the tested transport default.
     pen: bool = True       # Windows: advertise pv 3 and inject Apple Pencil as Windows Ink
+    pressure_auto: bool = True       # learn the active raw pressure span during this session
+    pressure_low: float = 0.0        # manual raw-pressure range when auto detection is off
+    pressure_high: float = 1.0
+    pressure_curve: float = 1.0      # output = input ** curve; <1 softer, >1 harder
+    tilt_pressure: float = 0.0       # 0..1 extra pressure contribution from pen tilt
 
     def __post_init__(self):
         if self.resolution != 'native':
@@ -41,6 +46,17 @@ class VideoOptions:
             raise ValueError('码率须为 1～50 Mbps 的整数，或 0（自动）。')
         if type(self.pen) is not bool:
             raise ValueError('手写笔压感开关无效。')
+        if type(self.pressure_auto) is not bool:
+            raise ValueError('压感自动修正开关无效。')
+        for name, value, low, high, label in (
+                ('pressure_low', self.pressure_low, 0.0, 0.95, '压感低端'),
+                ('pressure_high', self.pressure_high, 0.05, 1.0, '压感高端'),
+                ('pressure_curve', self.pressure_curve, 0.5, 2.0, '压感曲线'),
+                ('tilt_pressure', self.tilt_pressure, 0.0, 1.0, '倾斜压感')):
+            if type(value) not in (int, float) or not math.isfinite(value) or not low <= value <= high:
+                raise ValueError(f'{label}须在 {low:g}～{high:g} 之间。')
+        if self.pressure_high - self.pressure_low < 0.05:
+            raise ValueError('压感高端必须至少比低端高 5%。')
 
     @property
     def size(self):
@@ -58,5 +74,6 @@ class VideoOptions:
             return cls()
         if not isinstance(data, dict):
             raise ValueError('画面参数格式无效。')
-        return cls(**{key: data[key] for key in ('resolution', 'fps', 'bitrate_mbps', 'pen')
-                      if key in data})
+        return cls(**{key: data[key] for key in (
+            'resolution', 'fps', 'bitrate_mbps', 'pen', 'pressure_auto', 'pressure_low',
+            'pressure_high', 'pressure_curve', 'tilt_pressure') if key in data})

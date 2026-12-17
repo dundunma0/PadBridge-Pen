@@ -3,8 +3,8 @@
 from PySide6.QtCore import QByteArray, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
 from PySide6.QtSvg import QSvgRenderer
-from PySide6.QtWidgets import (QAbstractButton, QButtonGroup, QComboBox, QFrame, QGridLayout,
-                               QHBoxLayout, QLabel, QLineEdit, QPushButton,
+from PySide6.QtWidgets import (QAbstractButton, QButtonGroup, QComboBox, QDoubleSpinBox, QFrame,
+                               QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton,
                                QSpinBox, QVBoxLayout, QWidget)
 from ..video import VideoOptions
 
@@ -261,6 +261,27 @@ class VideoPanel:
                             '笔尖使用期间自动忽略手掌触控。关闭则手写笔按鼠标处理。')
         grid.addWidget(label('手写笔压感', 'field-label'), 5, 0)
         grid.addWidget(row(self.pen, label('Apple Pencil · Windows Ink', 'muted'), None), 5, 1)
+        self.pen_auto = Switch()
+        self.pen_auto.setAccessibleName('压感自动修正')
+        self.pen_auto.setToolTip('开启后检测本次会话实际笔画的最低/最高压力并重新映射；'
+                                 '至少画一笔有明显轻重变化的线后生效。关闭时使用下方低端/高端范围。')
+        grid.addWidget(label('压感自动修正', 'field-label'), 6, 0)
+        grid.addWidget(row(self.pen_auto, label('检测实际压力范围并自动归一化', 'muted'), None), 6, 1)
+        self.pen_low = self.decimal(0, 95, 1, 0, '压感低端', '%')
+        self.pen_high = self.decimal(5, 100, 1, 0, '压感高端', '%')
+        self.pen_low.setToolTip('原始压力低于此值时按最轻处理；自动修正尚未检测到有效笔画时也使用此范围。')
+        self.pen_high.setToolTip('原始压力高于此值时按最重处理；自动修正尚未检测到有效笔画时也使用此范围。')
+        grid.addWidget(label('压感低端 / 高端', 'field-label'), 7, 0)
+        grid.addWidget(row(self.pen_low, label('低端', 'muted'), self.pen_high,
+                           label('高端', 'muted'), None, spacing=8), 7, 1)
+        self.pen_curve = self.decimal(0.5, 2.0, 0.05, 2, '压感曲线')
+        grid.addWidget(label('压感曲线', 'field-label'), 8, 0)
+        grid.addWidget(row(self.pen_curve, label('0.50 更软 · 1.00 线性 · 2.00 更硬', 'muted'), None), 8, 1)
+        self.tilt_pressure = self.decimal(0, 100, 5, 0, '倾斜压感', '%')
+        self.tilt_pressure.setToolTip('0% 只把倾角传给绘画软件；调高后笔越倾斜，额外增加的压感越多。')
+        grid.addWidget(label('倾斜压感', 'field-label'), 9, 0)
+        grid.addWidget(row(self.tilt_pressure,
+                           label('0% 仅传递倾角 · 100% 最大倾斜增压', 'muted'), None), 9, 1)
         layout.addWidget(self.controls)
         self.hint = label('画面等比缩放，保留电脑显示设置；扩展屏尺寸在 Windows 显示设置中调整。', 'hint', True)
         layout.addWidget(self.hint)
@@ -269,16 +290,30 @@ class VideoPanel:
         layout.addStretch()
         self.load(data)
         self.resolution.currentIndexChanged.connect(changed)
-        for item in (self.width, self.height, self.fps, self.bitrate):
+        for item in (self.width, self.height, self.fps, self.bitrate, self.pen_low, self.pen_high,
+                     self.pen_curve, self.tilt_pressure):
             item.valueChanged.connect(changed)
         self.auto.toggled.connect(changed)
         self.pen.toggled.connect(changed)
+        self.pen_auto.toggled.connect(changed)
 
     @staticmethod
     def spin(minimum, maximum, step, name):
         widget = QSpinBox()
         widget.setRange(minimum, maximum)
         widget.setSingleStep(step)
+        widget.setFixedWidth(104)
+        widget.setAccessibleName(name)
+        return widget
+
+    @staticmethod
+    def decimal(minimum, maximum, step, decimals, name, suffix=''):
+        widget = QDoubleSpinBox()
+        widget.setDecimals(decimals)
+        widget.setRange(minimum, maximum)
+        widget.setSingleStep(step)
+        if suffix:
+            widget.setSuffix(suffix)
         widget.setFixedWidth(104)
         widget.setAccessibleName(name)
         return widget
@@ -294,14 +329,25 @@ class VideoPanel:
         self.auto.setChecked(video.bitrate_mbps == 0)
         self.bitrate.setValue(video.bitrate_mbps or 10)
         self.pen.setChecked(video.pen)
+        self.pen_auto.setChecked(video.pressure_auto)
+        self.pen_low.setValue(video.pressure_low * 100)
+        self.pen_high.setValue(video.pressure_high * 100)
+        self.pen_curve.setValue(video.pressure_curve)
+        self.tilt_pressure.setValue(video.tilt_pressure * 100)
         self.update_visibility()
 
     def values(self):
         value = self.resolution.currentData()
         if value == 'custom':
             value = f'{self.width.value()}x{self.height.value()}'
-        return VideoOptions(value, self.fps.value(), 0 if self.auto.isChecked() else self.bitrate.value(),
-                            self.pen.isChecked())
+        return VideoOptions(
+            value, self.fps.value(), 0 if self.auto.isChecked() else self.bitrate.value(),
+            self.pen.isChecked(),
+            pressure_auto=self.pen_auto.isChecked(),
+            pressure_low=round(self.pen_low.value() / 100, 4),
+            pressure_high=round(self.pen_high.value() / 100, 4),
+            pressure_curve=round(self.pen_curve.value(), 2),
+            tilt_pressure=round(self.tilt_pressure.value() / 100, 4))
 
     def update_visibility(self):
         self.custom.setVisible(self.resolution.currentData() == 'custom')

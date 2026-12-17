@@ -169,7 +169,13 @@ def stream(sock, stopped, target, video, publish, virtual=None, layout_history=N
                     source = current
                     encoder = encoding.create_encoder(size, fps, video.bitrate(target['transport']))
                     capture = desktop.create_capture(source)
-                    injector = Injector(source, pen=getattr(video, 'pen', True))
+                    injector = Injector(source, pen=getattr(video, 'pen', True), pressure={
+                        'auto': getattr(video, 'pressure_auto', True),
+                        'low': getattr(video, 'pressure_low', 0.0),
+                        'high': getattr(video, 'pressure_high', 1.0),
+                        'curve': getattr(video, 'pressure_curve', 1.0),
+                        'tilt_pressure': getattr(video, 'tilt_pressure', 0.0),
+                    })
                     log.info('手写笔：%s（welcome.pv %d，接收端 pv %s）',
                              'Windows Ink 压感' if pen_welcome_pv(hello, video) == protocol.SENDER_PV_PEN
                              else ('已关闭' if not getattr(video, 'pen', True) else '鼠标兼容模式'),
@@ -195,7 +201,8 @@ def stream(sock, stopped, target, video, publish, virtual=None, layout_history=N
                         receiver_panel=list(protocol.panel_pixels(hello)),
                         actual_fps=actual_fps, encoder_input_format=encoder.input_format,
                         capture_backend=capture.backend, receiver_stats=receiver_stats,
-                        timings_ms=timings)
+                        timings_ms=timings,
+                        pressure_range=injector.pressure_range() if injector else None)
                 next_check = time.monotonic() + 1
             if now >= next_ping:
                 sender.send_control(protocol.ping(capFps=round(sender.statistics()[0])))

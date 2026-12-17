@@ -234,6 +234,16 @@ class Window(QMainWindow):
             refresh = facts.get('display_refresh_hz')
             if refresh and refresh < facts.get('target_fps', 60):
                 detail += f'\n采集屏幕为 {refresh} Hz，新画面更新受该刷新率限制'
+            pressure = facts.get('pressure_range')
+            if isinstance(pressure, dict) and all(
+                    type(pressure.get(k)) in (int, float) for k in ('low', 'high')):
+                if pressure.get('learned'):
+                    detail += (f'\n压感检测 {pressure["low"]:.0%}–{pressure["high"]:.0%}'
+                               '（自动修正下一笔生效）')
+                elif video.pressure_auto:
+                    detail += '\n压感检测：画一笔有明显轻重变化的线后自动修正'
+                else:
+                    detail += f'\n压感范围 {pressure["low"]:.0%}–{pressure["high"]:.0%}（手动）'
             if panel.mode.get() == 'mirror':
                 detail += '\n保留主屏设置，iPad 等比显示'
         else:

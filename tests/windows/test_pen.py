@@ -18,8 +18,8 @@ GEOM = SimpleNamespace(name='ipad', x=100, y=50, w=1000, h=500, primary=False)
 class RecordingPen(pen_input.PenInjector):
     """A PenInjector that records wire-level calls instead of touching user32."""
 
-    def __init__(self, geometry=GEOM):
-        super().__init__(geometry, clock=lambda: 1.0)
+    def __init__(self, geometry=GEOM, pressure=None):
+        super().__init__(geometry, clock=lambda: 1.0, pressure=pressure)
         self.calls = []
 
     def _inject(self, flags, point, pressure=0, tilt=(0, 0)):
@@ -70,6 +70,50 @@ def test_tilt_comes_from_altitude_and_azimuth_in_degrees():
     assert tilt == (45, 0)
     tilt = pen_input.pen_angles(math.pi / 2, math.pi / 4)
     assert tilt[0] == 0 and tilt[1] == 45
+
+
+def test_pressure_response_supports_range_curve_and_tilt_boost():
+    assert pen_input.pressure_response(0.5) == 0.5
+    assert pen_input.pressure_response(0.2, low=0.25, high=0.75) == 0.0
+    assert pen_input.pressure_response(0.8, low=0.25, high=0.75) == 1.0
+    assert pen_input.pressure_response(0.5, curve=2.0) == 0.25
+    assert pen_input.pressure_response(0.5, curve=0.5) == pytest.approx(0.70710678)
+    upright = pen_input.pressure_response(0.2, altitude=math.pi / 2, tilt_gain=1.0)
+    tilted = pen_input.pressure_response(0.2, altitude=math.pi / 4, tilt_gain=1.0)
+    flat = pen_input.pressure_response(0.2, altitude=0.0, tilt_gain=1.0)
+    assert upright == pytest.approx(0.2)
+    assert tilted == pytest.approx(0.6)
+    assert flat == pytest.approx(1.0)
+
+
+def test_auto_pressure_detection_learns_the_stroke_range_for_the_next_stroke():
+    injector = RecordingPen(pressure={'auto': True})
+    injector.handle({'type': 'pencil', 'phase': 'down', 'x': 0.2, 'y': 0.5, 'pressure': 0.2})
+    injector.handle({'type': 'pencil', 'phase': 'move', 'x': 0.3, 'y': 0.5, 'pressure': 0.6})
+    injector.handle({'type': 'pencil', 'phase': 'up', 'x': 0.3, 'y': 0.5, 'pressure': 0.0})
+    detected = injector.pressure_range()
+    assert detected == {'low': 0.2, 'high': 0.6, 'learned': True}
+    injector.calls.clear()
+    injector.handle({'type': 'pencil', 'phase': 'down', 'x': 0.2, 'y': 0.5, 'pressure': 0.4})
+    down_call = next(call for call in injector.calls if call.flags & pen_input.POINTER_FLAG_DOWN)
+    assert down_call.pressure == 512       # (0.4 - 0.2) / (0.6 - 0.2) -> 50%
+
+
+def test_manual_pressure_profile_and_tilt_boost_change_injected_pressure():
+    manual = RecordingPen(pressure={
+        'auto': False, 'low': 0.2, 'high': 0.8, 'curve': 2.0, 'tilt_pressure': 0.0})
+    manual.handle({'type': 'pencil', 'phase': 'down', 'x': 0.5, 'y': 0.5,
+                   'pressure': 0.5, 'azimuth': 0.0, 'altitude': math.pi / 2})
+    down = next(call for call in manual.calls if call.flags & pen_input.POINTER_FLAG_DOWN)
+    assert down.pressure == 256            # 50% range, then squared to 25%
+
+    tilted = RecordingPen(pressure={
+        'auto': False, 'low': 0.0, 'high': 1.0, 'curve': 1.0, 'tilt_pressure': 1.0})
+    tilted.handle({'type': 'pencil', 'phase': 'down', 'x': 0.5, 'y': 0.5,
+                   'pressure': 0.2, 'azimuth': 0.0, 'altitude': 0.0})
+    down = next(call for call in tilted.calls if call.flags & pen_input.POINTER_FLAG_DOWN)
+    assert down.pressure == 1024           # flat tilt at 100% boost
+    assert down.tilt == (90, 0)
 
 
 def test_normalised_coordinates_map_inside_the_captured_monitor():
@@ -138,6 +182,19 @@ def test_pen_option_roundtrips_and_defaults_on_for_older_settings():
     assert VideoOptions(pen=False).to_dict()['pen'] is False
     with pytest.raises(ValueError, match='手写笔压感开关'):
         VideoOptions(pen='false')
+
+
+def test_pressure_profile_roundtrips_and_validates_bounds():
+    options = VideoOptions(pressure_auto=False, pressure_low=0.15, pressure_high=0.85,
+                           pressure_curve=1.25, tilt_pressure=0.4)
+    assert VideoOptions.from_dict(options.to_dict()) == options
+    assert VideoOptions.from_dict({'fps': 30}).pressure_auto is True
+    for changes in ({'pressure_low': 0.9, 'pressure_high': 0.9},
+                    {'pressure_curve': 0.4},
+                    {'tilt_pressure': 1.2},
+                    {'pressure_auto': 1}):
+        with pytest.raises(ValueError):
+            VideoOptions(**changes)
 
 
 def test_pencil_keeps_finger_touches_out_while_it_is_in_use():

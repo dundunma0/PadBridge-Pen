@@ -52,7 +52,7 @@ class Injector:
     # palms land before the Pencil does and stay after it lifts.
     PEN_GRACE_S = 0.4
 
-    def __init__(self, geometry, pen=True, clock=time.monotonic):
+    def __init__(self, geometry, pen=True, clock=time.monotonic, pressure=None):
         self.geometry = geometry
         self.clock = clock
         self.gesture = TouchGesture(8, 0.6)
@@ -60,7 +60,7 @@ class Injector:
         self.user = ct.WinDLL('user32', use_last_error=True)
         self.user.SendInput.argtypes = [wt.UINT, ct.POINTER(Input), ct.c_int]
         self.user.SendInput.restype = wt.UINT
-        self.pen = (pen_input.PenInjector(geometry, clock)
+        self.pen = (pen_input.PenInjector(geometry, clock, pressure)
                     if pen and pen_input.pointer_capable() else None)
         self.pen_until = 0.0
         self.pen_button = False
@@ -148,6 +148,9 @@ class Injector:
                 self._disable_pen(exc)
         self._pen_to_mouse(message)
         self.pen_until = now + self.PEN_GRACE_S
+
+    def pressure_range(self):
+        return self.pen.pressure_range() if self.pen is not None else None
 
     # -- protocol -------------------------------------------------------------
     def handle(self, message):

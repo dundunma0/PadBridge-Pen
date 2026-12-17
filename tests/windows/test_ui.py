@@ -149,3 +149,24 @@ def test_pen_toggle_is_persisted_and_old_preferences_keep_it_enabled(window):
     assert window.video.values().pen is False
     window.save_settings()
     assert ui.save_preferences.call_args.args[0]['video_options']['pen'] is False
+
+
+def test_pressure_controls_roundtrip_and_are_persisted(window):
+    window.video.load({'resolution': 'native', 'fps': 60})
+    assert window.video.pen_auto.isChecked()
+    assert window.video.pen_low.value() == 0
+    assert window.video.pen_high.value() == 100
+    assert window.video.pen_curve.value() == 1.0
+    assert window.video.tilt_pressure.value() == 0
+
+    window.video.pen_auto.setChecked(False)
+    window.video.pen_low.setValue(15)
+    window.video.pen_high.setValue(85)
+    window.video.pen_curve.setValue(1.25)
+    window.video.tilt_pressure.setValue(40)
+    expected = VideoOptions('native', 60, 0, True, pressure_auto=False, pressure_low=0.15,
+                            pressure_high=0.85, pressure_curve=1.25, tilt_pressure=0.4)
+    assert window.video.values() == expected
+    window.save_settings()
+    saved = ui.save_preferences.call_args.args[0]['video_options']
+    assert VideoOptions.from_dict(saved) == expected

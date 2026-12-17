@@ -90,6 +90,22 @@ def pressure_units(value):
     return max(1, min(PEN_PRESSURE_MAX, round(min(max(level, 0.0), 1.0) * PEN_PRESSURE_MAX)))
 
 
+def pressure_response(value, low=0.0, high=1.0, curve=1.0, altitude=None, tilt_gain=0.0):
+    """Map raw protocol pressure through range, curve and optional tilt boost."""
+    level = value if _number(value) else 0.0
+    low = low if _number(low) else 0.0
+    high = high if _number(high) else 1.0
+    span = max(1e-6, high - low)
+    output = min(max((min(max(level, 0.0), 1.0) - low) / span, 0.0), 1.0)
+    if _number(curve) and curve > 0:
+        output = output ** curve
+    if _number(tilt_gain) and tilt_gain > 0 and _number(altitude):
+        # Altitude pi/2 is upright (no contribution), 0 is flat (full contribution).
+        tilt = 1.0 - min(max(altitude / (math.pi / 2), 0.0), 1.0)
+        output = output + tilt_gain * tilt * (1.0 - output)
+    return min(max(output, 0.0), 1.0)
+
+
 def pen_mask(flags):
     """Only in-contact frames carry pressure/tilt.
 
@@ -111,8 +127,9 @@ class PenInjector:
     # for the first in-range -> contact transition.
     MIN_FRAME_INTERVAL_S = 0.02
     ENTER_DELAY_S = 0.025
+    MIN_CALIBRATION_RANGE = 0.08
 
-    def __init__(self, geometry, clock=time.monotonic):
+    def __init__(self, geometry, clock=time.monotonic, pressure=None):
         self.geometry = geometry
         self.clock = clock
         self.user = ct.WinDLL('user32', use_last_error=True)
@@ -130,6 +147,24 @@ class PenInjector:
         self.last_point = None
         self.failures = 0
         self._last_inject = None
+        settings = pressure if isinstance(pressure, dict) else {}
+        self.pressure_auto = settings.get('auto', True) is not False
+        self.pressure_low = self._setting(settings.get('low', 0.0), 0.0, 0.95, 0.0)
+        self.pressure_high = self._setting(settings.get('high', 1.0), 0.05, 1.0, 1.0)
+        if self.pressure_high - self.pressure_low < 0.05:
+            self.pressure_low, self.pressure_high = 0.0, 1.0
+        self.pressure_curve = self._setting(settings.get('curve', 1.0), 0.5, 2.0, 1.0)
+        self.tilt_gain = self._setting(settings.get('tilt_pressure', 0.0), 0.0, 1.0, 0.0)
+        self._learned_low = None
+        self._learned_high = None
+        self._stroke_low = None
+        self._stroke_high = None
+
+    @staticmethod
+    def _setting(value, low, high, default):
+        if type(value) not in (int, float) or not math.isfinite(value):
+            return default
+        return min(max(float(value), low), high)
 
     # -- device ---------------------------------------------------------------
     def open(self):
@@ -152,6 +187,8 @@ class PenInjector:
         self.in_contact = self.in_range = False
         self.last_point = None
         self._last_inject = None
+        self._learned_low = self._learned_high = None
+        self._stroke_low = self._stroke_high = None
 
     # -- pacing ---------------------------------------------------------------
     def _wait(self, seconds):
@@ -259,6 +296,36 @@ class PenInjector:
             self._inject(POINTER_FLAG_UPDATE, point, 0, (0, 0))
         self.in_contact = self.in_range = False
 
+    # -- pressure response ----------------------------------------------------
+    def _active_range(self):
+        if self.pressure_auto and self._learned_low is not None:
+            return self._learned_low, self._learned_high
+        return self.pressure_low, self.pressure_high
+
+    def pressure_range(self):
+        low, high = self._active_range()
+        return {'low': round(low, 4), 'high': round(high, 4),
+                'learned': self.pressure_auto and self._learned_low is not None}
+
+    def effective_pressure(self, raw, altitude=None):
+        low, high = self._active_range()
+        return pressure_response(raw, low, high, self.pressure_curve, altitude, self.tilt_gain)
+
+    def _begin_stroke(self, raw):
+        self._stroke_low = self._stroke_high = raw
+
+    def _observe_pressure(self, raw):
+        if self._stroke_low is None:
+            return
+        self._stroke_low = min(self._stroke_low, raw)
+        self._stroke_high = max(self._stroke_high, raw)
+
+    def _finish_stroke(self):
+        if (self.pressure_auto and self._stroke_low is not None and
+                self._stroke_high - self._stroke_low >= self.MIN_CALIBRATION_RANGE):
+            self._learned_low, self._learned_high = self._stroke_low, self._stroke_high
+        self._stroke_low = self._stroke_high = None
+
     # -- protocol -------------------------------------------------------------
     def handle(self, message):
         """Apply one `pencil` / `proximity` message. Raises OSError when injection fails."""
@@ -277,17 +344,23 @@ class PenInjector:
         if not (_number(message.get('x')) and _number(message.get('y'))):
             return
         point = self.to_screen(message['x'], message['y'])
-        pressure = pressure_units(message.get('pressure'))
+        raw = message.get('pressure')
+        raw = min(max(raw if _number(raw) else 0.0, 0.0), 1.0)
         azimuth = message.get('azimuth')
         altitude = message.get('altitude')
         tilt = pen_angles(azimuth, altitude) if _number(azimuth) and _number(altitude) else (0, 0)
+        pressure = pressure_units(self.effective_pressure(raw, altitude))
         phase = message.get('phase')
         if phase == 'down':
             self.down(point, pressure, tilt)
+            self._begin_stroke(raw)
         elif phase == 'move':
+            if self.in_contact:
+                self._observe_pressure(raw)
             self.move(point, pressure, tilt)
         elif phase == 'up':
             self.up(point, tilt)
+            self._finish_stroke()
         elif phase == 'hover':
             self.hover(point, tilt)
 

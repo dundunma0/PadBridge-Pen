@@ -84,7 +84,12 @@ def start(transport=None, address=None, display_mode=None, video=None, monitor=N
                     '--display-mode', display_mode, '--display-position', display_position,
                     '--resolution', video.resolution,
                     '--fps', str(video.fps), '--bitrate', str(video.bitrate_mbps),
-                    '--pen' if getattr(video, 'pen', True) else '--no-pen']
+                    '--pen' if getattr(video, 'pen', True) else '--no-pen',
+                    '--pressure-auto' if getattr(video, 'pressure_auto', True) else '--no-pressure-auto',
+                    '--pressure-low', str(getattr(video, 'pressure_low', 0.0)),
+                    '--pressure-high', str(getattr(video, 'pressure_high', 1.0)),
+                    '--pressure-curve', str(getattr(video, 'pressure_curve', 1.0)),
+                    '--tilt-pressure', str(getattr(video, 'tilt_pressure', 0.0))]
         if target['monitor']:
             command += ['--monitor', target['monitor']]
         if transport == 'wifi':
