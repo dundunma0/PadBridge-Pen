@@ -294,7 +294,9 @@ CI 使用 `--headless-components` 真实安装并检查 Apple USB 服务；若 W
 - **设置 120 FPS 但只显示 60 FPS**：先看连接状态卡的“iPad 接收端显示上限”。OpenDisplay
   iOS 接收端需 1.32.0 或更高才会让 ProMotion 面板在串流时保持 120 Hz；低于该版本或设备
   本身只有 60 Hz 时，发送端会自动按接收端上限发送。另可从画面设置选择 1920×1200 等较低
-  分辨率，减少 CPU 缩放耗时。
+  分辨率，减少 CPU 缩放耗时。ProMotion iPad 仍上报 60 时，请关闭低电量模式，并在
+  “设置 → 辅助功能 → 动态效果”中关闭“限制帧速率”，随后重启 OpenDisplay 并重新连接；
+  PadBridge 读取的是 OpenDisplay 的 `hello.displayMaxFrameRate`。
   这是应用程序专用的驱动设置，不属于 ZIP 内的配置；移动 EXE 或换电脑后需要重新选择对应路径。
   它会增加串流期间的显卡功耗。恢复该程序的默认电源管理设置即可撤销。
   用 `nvidia-smi` 的频率、功耗及上述耗时确认原因，不要仅凭 59/60 的整数显示判断丢帧。

@@ -306,8 +306,9 @@ class Window(QMainWindow):
             target_fps = facts.get('target_fps', 60)
             if video.fps > target_fps:
                 detail += (f'\niPad 接收端显示上限 {target_fps:g} FPS；已按 '
-                           f'{target_fps:g} FPS 发送。请把 OpenDisplay 更新到 1.32.0 或更高，'
-                           '并确认设备支持 ProMotion')
+                           f'{target_fps:g} FPS 发送。\n请确认已关闭 iPad 低电量模式，并在 '
+                           '“设置 → 辅助功能 → 动态效果”中关闭“限制帧速率”；'
+                           '重启 OpenDisplay 后重新连接。OpenDisplay 低于 1.32.0 时也请先更新')
             pressure = facts.get('pressure_range')
             if isinstance(pressure, dict) and all(
                     type(pressure.get(k)) in (int, float) for k in ('low', 'high')):
